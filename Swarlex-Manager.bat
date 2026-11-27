@@ -183,7 +183,7 @@ exit /b 0
 call :DETECT_STATUS
 set "ST_DISCORD=offline"
 for %%N in (Discord DiscordCanary DiscordPTB DiscordDevelopment Vesktop) do if defined RUN_%%N set "ST_DISCORD=running"
-if !FLAVOR_COUNT! EQU 0 if not defined RUN_Vesktop set "ST_DISCORD=not-installed"
+if !FLAVOR_COUNT! EQU 0 if not defined RUN_Vesktop if not exist "%APPDATA%\vesktop\" set "ST_DISCORD=not-installed"
 set "ST_VENCORD=missing"
 if exist "!VENCORD_DIR!\package.json" (
     set "ST_VENCORD=installed"
@@ -566,6 +566,8 @@ if exist "!VENCORD_DIR!\package.json" (
 :: updated itself) only has the .spa. The backup entry in config-xpui.ini survives restores and updates.
 set "SPICE_OFF="
 if exist "!SPOTIFY_DIR!\Apps\xpui\" (
+    rem Applied again by any route, Update Spicetify or a terminal: the Restore Spotify marker no longer holds
+    if exist "!SWX_DATA!\spicetify-restored" del /f /q "!SWX_DATA!\spicetify-restored" >nul 2>&1
     set "SPICETIFY_DOT=!C_GREEN!●!C_RESET!"
     set "SPICETIFY_TXT=!C_GREEN!Applied       !C_RESET!"
 ) else (
@@ -2508,12 +2510,16 @@ exit /b 0
 :: REPAIRSCAN sees that an app update removed them; what was uninjected or restored on purpose stays off.
 call :RUN_PS REPAIRSCAN
 if errorlevel 99 exit /b 1
-for %%K in (build patch spiceapply) do set "FIX_%%K="
+for %%K in (tools build patch spicetools spiceapply) do set "FIX_%%K="
 if exist "!SWX_REPAIR_FILE!" for /f "usebackq tokens=1,* delims==" %%K in ("!SWX_REPAIR_FILE!") do (
-    for %%W in (build patch spiceapply) do if /i "%%K"=="%%W" if "%%L"=="" (set "FIX_%%W=1") else set "FIX_%%W=%%L"
+    for %%W in (tools build patch spicetools spiceapply) do if /i "%%K"=="%%W" if "%%L"=="" (set "FIX_%%W=1") else set "FIX_%%W=%%L"
 )
-:: A missing build only matters here when Discord has to be patched again
-if not defined FIX_patch set "FIX_build="
+:: Missing tools or a missing build only matter here when something has to be put back
+if not defined FIX_patch (
+    set "FIX_build="
+    set "FIX_tools="
+)
+if not defined FIX_spiceapply set "FIX_spicetools="
 if not defined FIX_patch if not defined FIX_spiceapply exit /b 0
 set "FIX_DONE=0"
 set "FIX_FAILED=0"
@@ -2523,7 +2529,7 @@ if defined FIX_spiceapply (
     call :PROBE_PROCS
     if not defined RUN_Spotify if /i not "!CFG_RELAUNCH!"=="always" set "SPICETIFY_FLAGS=!SPICETIFY_FLAGS! --no-restart"
 )
-for %%K in (build patch spiceapply) do if defined FIX_%%K call :REPAIR_DO %%K
+for %%K in (tools build patch spicetools spiceapply) do if defined FIX_%%K call :REPAIR_DO %%K
 if "!FIX_FAILED!"=="0" (
     call :LOG "Auto Re-Patch" "put back after an app update"
     exit /b 0
@@ -3210,10 +3216,12 @@ foreach ($d in $installs) {
             if (-not (Test-Path -LiteralPath $orig)) { if (-not $d.Old) { Say "[-] $($d.Name): not patched" 'DarkGray' }; continue }
             if (Test-Path -LiteralPath $asar) { Remove-Item -LiteralPath $asar -Recurse -Force }
             Move-Item -LiteralPath $orig -Destination $asar
-            Say "[+] $($d.Name): restored" 'Green'
+            Say ("[+] $($d.Name): restored" + $(if ($d.Old) { ' (older folder ' + (Split-Path (Split-Path $d.Resources -Parent) -Leaf) + ')' } else { '' })) 'Green'
             Write-Log 'INFO' "Restored the original app.asar in $($d.Resources)"
         }
     } catch {
+        # An older folder Discord is still removing must not turn a working Uninject into a failure
+        if ($d.Old) { Say "[!] $($d.Name), older folder: $($_.Exception.Message)" 'Yellow'; continue }
         Say "[x] $($d.Name): $($_.Exception.Message)" 'Red'
         $failed++
     }

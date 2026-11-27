@@ -10,9 +10,11 @@
   update, and with it anyone can publish one.
 
   $trustedKeys is part of the file being signed, so a commit pulled from GitHub could add a key to it and
-  the maintainer would sign that in. The list is therefore compared with a copy kept next to the private
-  key (trusted-keys.txt, one public key per line) and nothing is signed when they differ. Pass -RotateKeys
-  after adding or retiring a key on purpose: the difference is shown and the copy updated.
+  the maintainer would sign that in. As a tripwire for that, the list is compared with a copy kept next to
+  the private key (trusted-keys.txt, one public key per line) and nothing is signed when they differ. Pass
+  -RotateKeys after adding or retiring a key on purpose: the difference is shown and the copy updated.
+  It only catches the obvious case - a changed Test-ReleaseSignature would pass it. The real safeguard is
+  reading the full diff that tools\release.ps1 shows before anything is signed.
 
 .EXAMPLE
   .\tools\sign.ps1 -NewKey                             # once: creates the key, prints the public half
@@ -52,7 +54,7 @@ $text = [Text.Encoding]::UTF8.GetString($bytes)
 $list = [regex]::Match($text, '(?s)\$trustedKeys = @\((.*?)\r?\n\)')
 if (-not $list.Success) { throw "No `$trustedKeys list found in $File" }
 # A key added anywhere else (a second assignment, "+=", a key in another block) is refused outright
-if ([regex]::Matches($text, '\$trustedKeys\s*[+]?=').Count -ne 1) { throw "`$trustedKeys is assigned more than once in $File - do not sign." }
+if ([regex]::Matches($text, '\$trustedKeys\s*[+]?=', 'IgnoreCase').Count -ne 1) { throw "`$trustedKeys is assigned more than once in $File - do not sign." }
 if ([regex]::Matches($text, '<RSAKeyValue>').Count -ne [regex]::Matches($list.Groups[1].Value, '<RSAKeyValue>').Count) { throw "$File holds a public key outside the `$trustedKeys list - do not sign." }
 $inFile = @([regex]::Matches($list.Groups[1].Value, '<RSAKeyValue>.*?</RSAKeyValue>') | ForEach-Object { $_.Value } | Sort-Object -Unique)
 $pinned = @()

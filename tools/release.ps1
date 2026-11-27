@@ -41,18 +41,30 @@ if (-not (Get-Command gh -ErrorAction SilentlyContinue)) { $env:PATH = (Split-Pa
 $git = @('-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-credential')
 
 if ((git rev-parse --abbrev-ref HEAD) -ne 'main') { throw 'Run this from the main branch.' }
-git fetch -q origin
+# --no-tags: a tag pushed by someone else must not move the starting point of the review below
+git fetch -q --no-tags origin
 if ((git rev-list --count HEAD..origin/main) -ne '0') { throw 'main is behind GitHub: git pull first.' }
-# Everything since the last release gets signed, including what was pulled from GitHub - look at it first
-# (git describe writes to stderr when there is no tag yet; under Stop that would end the script)
+# Everything since the last release gets signed, including what was pulled from GitHub - look at it first.
+# The starting point is the commit this PC last released (kept beside the key, not on GitHub). Only the
+# very first release from a PC falls back to the newest tag, which must then be one you made yourself.
+# Note: this script, check.ps1 and sign.ps1 come from the repository too. Never pull commits you have not
+# read and then run this - read `git diff <last release>..origin/main` first. That is the real safeguard.
+$stateDir = Join-Path $env:USERPROFILE '.swarlex'
+$lastFile = Join-Path $stateDir 'last-released-commit.txt'
 $ErrorActionPreference = 'Continue'
-$lastTag = "$(git describe --tags --abbrev=0 2>$null)".Trim()
+$base = if (Test-Path -LiteralPath $lastFile) { ([IO.File]::ReadAllText($lastFile)).Trim() } else { '' }
+if ($base -and -not "$(git rev-parse --verify --quiet "$base^{commit}" 2>$null)") { $ErrorActionPreference = 'Stop'; throw "The last released commit $base (from $lastFile) is not in this clone." }
+if (-not $base) {
+    # (git describe writes to stderr when there is no tag yet; under Stop that would end the script)
+    $base = "$(git describe --tags --abbrev=0 2>$null)".Trim()
+    if ($base) { Write-Host "First release from this PC: comparing with tag $base - make sure that is your last release." -ForegroundColor Yellow }
+}
 $ErrorActionPreference = 'Stop'
-if ($lastTag) {
-    Write-Host "Changes since ${lastTag} - all of these will be signed:" -ForegroundColor Cyan
-    git --no-pager log --stat --format='%h %an %ad %s' --date=short "$lastTag..HEAD"
-    # The script's own code in full: a one-line change in 5000 lines is easy to miss in a summary
-    git --no-pager diff $lastTag -- Swarlex-Manager.bat
+if ($base) {
+    Write-Host "Changes since ${base} - all of these will be signed:" -ForegroundColor Cyan
+    git --no-pager log --stat --format='%h %an %ad %s' --date=short "$base..HEAD"
+    # All code in full - the script and the tools that build and sign it: a one-line change is easy to miss
+    git --no-pager diff $base -- Swarlex-Manager.bat tools .github
     git --no-pager diff HEAD --stat
     if ("$(Read-Host 'Sign and publish all of this? [y/N]')".Trim() -notmatch '^(y|yes)$') { throw 'Stopped - nothing was changed.' }
 }
@@ -80,9 +92,12 @@ if ($logText -notmatch "(?m)^## $([regex]::Escape($Version))\s*$" -and $logText 
     [IO.File]::WriteAllText($log, ([regex]::new('(?m)^## Unreleased(?=\s*$)')).Replace($logText, "## $Version", 1), (New-Object Text.UTF8Encoding $false))
 }
 
-# 2. checks (a failed check stops here: nothing is pushed or published)
+# 2. checks (a failed check stops here: nothing is pushed or published). The file signed below must be
+# exactly the reviewed one plus the version change, so it is hashed before the checks and compared after.
+$reviewed = (Get-FileHash -LiteralPath $bat -Algorithm SHA256).Hash
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root '.github\scripts\check.ps1') -Path $bat -Changelog $log
 if ($LASTEXITCODE -ne 0) { & $setVersion "$cur"; throw 'Checks failed, nothing was published.' }
+if ((Get-FileHash -LiteralPath $bat -Algorithm SHA256).Hash -ne $reviewed) { throw 'Swarlex-Manager.bat changed during the checks - nothing was signed or published.' }
 $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
 Copy-Item -LiteralPath $bat -Destination $dist -Force
@@ -105,6 +120,8 @@ git checkout -q -B $branch
 git add -A
 git commit -q -m $msg
 if ($LASTEXITCODE -ne 0) { git checkout -q main; throw 'git commit failed' }
+# The commit whose file was signed: the next release is reviewed from here
+$released = "$(git rev-parse HEAD)".Trim()
 git @git push -q -u origin $branch
 if ($LASTEXITCODE -ne 0) { throw "git push failed - the change is committed on branch $branch (git checkout main, then git reset --soft main to undo)" }
 & $gh pr create --repo $Repo --base main --head $branch --title "Release v$Version" --body $Notes
@@ -127,5 +144,7 @@ $footer = "`n`n---`nDownload **Swarlex-Manager.bat** and double-click it. Instal
 & $gh release create "v$Version" $file $sha $sig --repo $Repo --target main --title "Swarlex Manager $Version" --notes-file $notesFile
 Remove-Item -LiteralPath $notesFile -ErrorAction SilentlyContinue
 if ($LASTEXITCODE -ne 0) { throw 'gh release create failed (the code was pushed, the release was not created)' }
+New-Item -ItemType Directory -Path $stateDir -Force | Out-Null
+[IO.File]::WriteAllText($lastFile, $released + "`n")
 Write-Host "Published: v$Version  https://github.com/$Repo/releases/tag/v$Version"
 Write-Host 'Installed copies install it the next time they are opened (Settings > [9] Auto-Update).'
