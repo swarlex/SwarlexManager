@@ -5,10 +5,12 @@
   is opened.
 
   1. raises SWX_VERSION in Swarlex-Manager.bat (patch by default, or -Version X.Y.Z)
-  2. runs the Build checks (.github\scripts\check.ps1) and writes dist\Swarlex-Manager.bat + its .sha256
+  2. runs the Build checks (.github\scripts\check.ps1) and writes dist\Swarlex-Manager.bat, its .sha256
+     and its signature .sig (tools\sign.ps1 - needs the release key on this PC)
   3. commits every change on a branch vX.Y.Z, opens a pull request and merges it into main
      (main's history then shows one "Merge pull request #N" per release)
-  4. creates the GitHub release vX.Y.Z with the script and its checksum (GitHub CLI "gh", signed in)
+  4. creates the GitHub release vX.Y.Z with the script, its checksum and its signature (GitHub CLI "gh",
+     signed in)
 
   The release text is this version's section of docs\CHANGELOG.md (a short summary, then ### Added /
   ### Changed / ### Fixed); -Notes is the commit message and the text when there is no such section.
@@ -41,6 +43,19 @@ $git = @('-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-crede
 if ((git rev-parse --abbrev-ref HEAD) -ne 'main') { throw 'Run this from the main branch.' }
 git fetch -q origin
 if ((git rev-list --count HEAD..origin/main) -ne '0') { throw 'main is behind GitHub: git pull first.' }
+# Everything since the last release gets signed, including what was pulled from GitHub - look at it first
+# (git describe writes to stderr when there is no tag yet; under Stop that would end the script)
+$ErrorActionPreference = 'Continue'
+$lastTag = "$(git describe --tags --abbrev=0 2>$null)".Trim()
+$ErrorActionPreference = 'Stop'
+if ($lastTag) {
+    Write-Host "Changes since ${lastTag} - all of these will be signed:" -ForegroundColor Cyan
+    git --no-pager log --stat --format='%h %an %ad %s' --date=short "$lastTag..HEAD"
+    # The script's own code in full: a one-line change in 5000 lines is easy to miss in a summary
+    git --no-pager diff $lastTag -- Swarlex-Manager.bat
+    git --no-pager diff HEAD --stat
+    if ("$(Read-Host 'Sign and publish all of this? [y/N]')".Trim() -notmatch '^(y|yes)$') { throw 'Stopped - nothing was changed.' }
+}
 
 # 1. version - kept in Swarlex-Manager.bat itself, which the update check compares against
 $text = [IO.File]::ReadAllText($bat)
@@ -75,6 +90,10 @@ $file = Join-Path $dist 'Swarlex-Manager.bat'
 $sha = "$file.sha256"
 $hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLower()
 [IO.File]::WriteAllText($sha, "$hash  Swarlex-Manager.bat`n")
+# Installed copies refuse an update without a valid signature (tools\sign.ps1)
+& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'sign.ps1') -File $file
+if ($LASTEXITCODE -ne 0) { & $setVersion "$cur"; throw 'Signing failed, nothing was published.' }
+$sig = "$file.sig"
 
 # 3. commit on a release branch, pull request, merge into main
 $msg = "v$Version`: $Notes"
@@ -105,7 +124,7 @@ if (Test-Path -LiteralPath $log) {
 $notesFile = Join-Path ([IO.Path]::GetTempPath()) "swarlexmanager-notes-$Version.md"
 $footer = "`n`n---`nDownload **Swarlex-Manager.bat** and double-click it. Installed copies update themselves (*Settings > [9] Auto-Update*)."
 [IO.File]::WriteAllText($notesFile, $body + $footer, (New-Object Text.UTF8Encoding $false))
-& $gh release create "v$Version" $file $sha --repo $Repo --target main --title "Swarlex Manager $Version" --notes-file $notesFile
+& $gh release create "v$Version" $file $sha $sig --repo $Repo --target main --title "Swarlex Manager $Version" --notes-file $notesFile
 Remove-Item -LiteralPath $notesFile -ErrorAction SilentlyContinue
 if ($LASTEXITCODE -ne 0) { throw 'gh release create failed (the code was pushed, the release was not created)' }
 Write-Host "Published: v$Version  https://github.com/$Repo/releases/tag/v$Version"

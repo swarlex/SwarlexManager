@@ -55,8 +55,14 @@ Do not change `SWX_VERSION` - the version is bumped when a release is made.
    ```
 
 [tools/release.ps1](../tools/release.ps1) raises `SWX_VERSION`, runs the Build checks, commits on a branch
-`vx.y.z`, merges it into `main` by pull request and publishes the release with `Swarlex-Manager.bat` and its
-`.sha256` (GitHub CLI, signed in). GitHub Actions then checks the tag ([build.yml](workflows/build.yml)) and
+`vx.y.z`, merges it into `main` by pull request and publishes the release with `Swarlex-Manager.bat`, its
+`.sha256` and its signature `.sig` (GitHub CLI, signed in). The signature is made by
+[tools/sign.ps1](../tools/sign.ps1) with the release key in `%USERPROFILE%\.swarlex\release-key.xml`, which
+exists only on the maintainer's PC: installed copies refuse an update without it, so keep a backup of that
+file and never commit it. Next to it, `trusted-keys.txt` holds the public keys the script is expected to
+trust; signing stops when `$trustedKeys` in the script differs from it (`-RotateKeys` after a deliberate
+change). Before signing, `release.ps1` lists every commit since the last tag and asks for confirmation.
+GitHub Actions then checks the tag ([build.yml](workflows/build.yml)) and
 scans the release on VirusTotal ([virustotal.yml](workflows/virustotal.yml)). Every installed copy installs
 the update the next time it is opened.
 
