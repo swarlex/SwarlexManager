@@ -4787,6 +4787,8 @@ try {
             else { Row info $label "$ver - not patched" }
         }
     }
+    # A build the user uninjected stays off, whatever state its folders are in
+    $toPatch = @($toPatch | Where-Object { -not (Test-Path -LiteralPath (Join-Path $env:SWX_DATA ('vencord-uninjected-' + $_))) })
     if ($toPatch.Count -gt 0) {
         if ($hasVencord -and -not (Test-Path -LiteralPath $patcher)) { Need 'build' }
         Need ('patch=' + ($toPatch -join ','))

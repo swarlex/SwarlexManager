@@ -56,7 +56,9 @@ $originBefore = "$(git rev-parse origin/main)".Trim()
 $stateDir = Join-Path $env:USERPROFILE '.swarlex'
 $lastFile = Join-Path $stateDir 'last-released-commit.txt'
 $base = if ($Since) { $Since } elseif (Test-Path -LiteralPath $lastFile) { ([IO.File]::ReadAllText($lastFile)).Trim() } else { '' }
-if (-not $base) { throw "No record of your last release ($lastFile). Pass -Since <commit or tag of your last release> - one you made yourself, not one fetched from GitHub." }
+if (-not $base) { throw "No record of your last release ($lastFile). Pass -Since <full commit id of your last release> - one you wrote down yourself." }
+# Tags come from GitHub and can be moved there, so only a full commit id counts
+if ($base -notmatch '^[0-9a-f]{40}$') { throw "-Since and $lastFile need a full 40-character commit id, not a tag or short id." }
 $ErrorActionPreference = 'Continue'
 $baseOk = "$(git rev-parse --verify --quiet "$base^{commit}" 2>$null)"
 $ErrorActionPreference = 'Stop'
@@ -67,7 +69,7 @@ $hidden = '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\u202A-\u202E\u2066-\u2069]'
 $files = @(git ls-files -- $paths) + @(git ls-files --others --exclude-standard -- $paths)
 foreach ($f in $files | Sort-Object -Unique) {
     if ($f -match '\.(png|jpg|ico)$') { continue }
-    if ([regex]::IsMatch([IO.File]::ReadAllText((Join-Path $root $f)), $hidden)) { throw "$f contains control or bidi characters that can hide code in a diff - nothing was changed." }
+    if ([regex]::IsMatch([IO.File]::ReadAllText((Join-Path $root $f)), $hidden + '|\r(?!\n)')) { throw "$f contains control or bidi characters that can hide code in a diff - nothing was changed." }
 }
 function Show-Clean { process { Write-Host ([regex]::Replace("$_", $hidden, '?')) } }
 Write-Host "Changes since ${base} - all of these will be signed:" -ForegroundColor Cyan
@@ -151,7 +153,10 @@ git checkout -q main
 git @git fetch -q --no-tags origin main
 $p1 = "$(git rev-parse origin/main^1)".Trim()
 $p2 = "$(git rev-parse origin/main^2)".Trim()
-if ($p1 -ne $originBefore -or $p2 -ne $released) { throw "main on GitHub has commits besides this release - not pulling them. Read git log $originBefore..origin/main, then pull. (The release was not created.)" }
+$ErrorActionPreference = 'Continue'
+$p3 = "$(git rev-parse --verify --quiet origin/main^3 2>$null)"
+$sameTree = "$(git rev-parse 'origin/main^{tree}')".Trim() -eq "$(git rev-parse "$released^{tree}")".Trim()
+if ($p1 -ne $originBefore -or $p2 -ne $released -or $p3 -or -not $sameTree) { throw "main on GitHub has commits besides this release - not pulling them. Read git log $originBefore..origin/main, then pull. (The release was not created.)" }
 git merge -q --ff-only origin/main
 git branch -q -D $branch 2>$null
 
