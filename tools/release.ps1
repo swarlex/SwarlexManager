@@ -22,6 +22,8 @@
 param(
     [string]$Version,
     [Parameter(Mandatory)] [string]$Notes,
+    [string]$Since,            # first release from a PC only: the commit of your last release
+
     [string]$Repo = 'swarlex/SwarlexManager',
     [switch]$ByClaude          # adds the Co-Authored-By trailer to the commit
 )
@@ -43,31 +45,40 @@ $git = @('-c', 'credential.helper=', '-c', 'credential.helper=!gh auth git-crede
 if ((git rev-parse --abbrev-ref HEAD) -ne 'main') { throw 'Run this from the main branch.' }
 # --no-tags: a tag pushed by someone else must not move the starting point of the review below
 git fetch -q --no-tags origin
-if ((git rev-list --count HEAD..origin/main) -ne '0') { throw 'main is behind GitHub: git pull first.' }
+if ((git rev-list --count HEAD..origin/main) -ne '0') { throw 'main is behind GitHub. Read what is new first (git diff HEAD origin/main), then git pull.' }
+# GitHub's merge of the release pull request must have exactly this and the release commit as parents
+$originBefore = "$(git rev-parse origin/main)".Trim()
 # Everything since the last release gets signed, including what was pulled from GitHub - look at it first.
-# The starting point is the commit this PC last released (kept beside the key, not on GitHub). Only the
-# very first release from a PC falls back to the newest tag, which must then be one you made yourself.
+# The starting point is the commit this PC last released (last-released-commit.txt beside the key, not on
+# GitHub - back it up with the key). On a PC without it, pass -Since <commit of your last release>.
 # Note: this script, check.ps1 and sign.ps1 come from the repository too. Never pull commits you have not
 # read and then run this - read `git diff <last release>..origin/main` first. That is the real safeguard.
 $stateDir = Join-Path $env:USERPROFILE '.swarlex'
 $lastFile = Join-Path $stateDir 'last-released-commit.txt'
+$base = if ($Since) { $Since } elseif (Test-Path -LiteralPath $lastFile) { ([IO.File]::ReadAllText($lastFile)).Trim() } else { '' }
+if (-not $base) { throw "No record of your last release ($lastFile). Pass -Since <commit or tag of your last release> - one you made yourself, not one fetched from GitHub." }
 $ErrorActionPreference = 'Continue'
-$base = if (Test-Path -LiteralPath $lastFile) { ([IO.File]::ReadAllText($lastFile)).Trim() } else { '' }
-if ($base -and -not "$(git rev-parse --verify --quiet "$base^{commit}" 2>$null)") { $ErrorActionPreference = 'Stop'; throw "The last released commit $base (from $lastFile) is not in this clone." }
-if (-not $base) {
-    # (git describe writes to stderr when there is no tag yet; under Stop that would end the script)
-    $base = "$(git describe --tags --abbrev=0 2>$null)".Trim()
-    if ($base) { Write-Host "First release from this PC: comparing with tag $base - make sure that is your last release." -ForegroundColor Yellow }
-}
+$baseOk = "$(git rev-parse --verify --quiet "$base^{commit}" 2>$null)"
 $ErrorActionPreference = 'Stop'
-if ($base) {
-    Write-Host "Changes since ${base} - all of these will be signed:" -ForegroundColor Cyan
-    git --no-pager log --stat --format='%h %an %ad %s' --date=short "$base..HEAD"
-    # All code in full - the script and the tools that build and sign it: a one-line change is easy to miss
-    git --no-pager diff $base -- Swarlex-Manager.bat tools .github
-    git --no-pager diff HEAD --stat
-    if ("$(Read-Host 'Sign and publish all of this? [y/N]')".Trim() -notmatch '^(y|yes)$') { throw 'Stopped - nothing was changed.' }
+if (-not $baseOk) { throw "The last release $base is not in this clone." }
+$paths = @('Swarlex-Manager.bat', 'tools', '.github', '.gitattributes')
+# Control characters (terminal escapes) or bidi marks in the code could hide lines in the diff below
+$hidden = '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\u202A-\u202E\u2066-\u2069]'
+$files = @(git ls-files -- $paths) + @(git ls-files --others --exclude-standard -- $paths)
+foreach ($f in $files | Sort-Object -Unique) {
+    if ($f -match '\.(png|jpg|ico)$') { continue }
+    if ([regex]::IsMatch([IO.File]::ReadAllText((Join-Path $root $f)), $hidden)) { throw "$f contains control or bidi characters that can hide code in a diff - nothing was changed." }
 }
+function Show-Clean { process { Write-Host ([regex]::Replace("$_", $hidden, '?')) } }
+Write-Host "Changes since ${base} - all of these will be signed:" -ForegroundColor Cyan
+git --no-pager log --stat --format='%h %an %ad %s' --date=short "$base..HEAD" | Show-Clean
+# All code in full - the script and the tools that build and sign it. --text and no textconv: a changed
+# .gitattributes must not turn this into "Binary files differ".
+git --no-pager diff --text --no-textconv --no-ext-diff $base -- $paths | Show-Clean
+git --no-pager diff HEAD --stat | Show-Clean
+# What was shown is what gets signed: the script's text is kept here and compared again before signing
+$reviewedText = [IO.File]::ReadAllText($bat)
+if ("$(Read-Host 'Sign and publish all of this? [y/N]')".Trim() -notmatch '^(y|yes)$') { throw 'Stopped - nothing was changed.' }
 
 # 1. version - kept in Swarlex-Manager.bat itself, which the update check compares against
 $text = [IO.File]::ReadAllText($bat)
@@ -77,13 +88,18 @@ $cur = [version]$m.Groups[1].Value
 if (-not $Version) { $Version = "$($cur.Major).$($cur.Minor).$($cur.Build + 1)" }
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw "Version must be X.Y.Z: $Version" }
 if ([version]$Version -le $cur) { throw "The new version ($Version) must be greater than the current one ($cur)" }
+$withVersion = { param($t, $v) [regex]::Replace($t, '(?m)^set "SWX_VERSION=\d+\.\d+\.\d+"(?=\r?$)', "set `"SWX_VERSION=$v`"") }
 $setVersion = {
     param($v)
-    $t = [IO.File]::ReadAllText($bat)
-    $t = [regex]::Replace($t, '(?m)^set "SWX_VERSION=\d+\.\d+\.\d+"(?=\r?$)', "set `"SWX_VERSION=$v`"")
-    [IO.File]::WriteAllText($bat, $t, (New-Object Text.UTF8Encoding $false))
+    [IO.File]::WriteAllText($bat, (& $withVersion ([IO.File]::ReadAllText($bat)) $v), (New-Object Text.UTF8Encoding $false))
 }
 & $setVersion $Version
+# The exact bytes that may be signed: the reviewed text plus the version change, nothing else
+$utf8 = New-Object Text.UTF8Encoding $false
+$expected = $utf8.GetBytes((& $withVersion $reviewedText $Version))
+$hasher = [Security.Cryptography.SHA256]::Create()
+$expectedHash = [BitConverter]::ToString($hasher.ComputeHash($expected)).Replace('-', '')
+$hasher.Dispose()
 
 # the changes collected under "## Unreleased" become this version's section
 $log = Join-Path $root 'docs\CHANGELOG.md'
@@ -92,23 +108,25 @@ if ($logText -notmatch "(?m)^## $([regex]::Escape($Version))\s*$" -and $logText 
     [IO.File]::WriteAllText($log, ([regex]::new('(?m)^## Unreleased(?=\s*$)')).Replace($logText, "## $Version", 1), (New-Object Text.UTF8Encoding $false))
 }
 
-# 2. checks (a failed check stops here: nothing is pushed or published). The file signed below must be
-# exactly the reviewed one plus the version change, so it is hashed before the checks and compared after.
-$reviewed = (Get-FileHash -LiteralPath $bat -Algorithm SHA256).Hash
+# 2. checks (a failed check stops here: nothing is pushed or published)
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root '.github\scripts\check.ps1') -Path $bat -Changelog $log
 if ($LASTEXITCODE -ne 0) { & $setVersion "$cur"; throw 'Checks failed, nothing was published.' }
-if ((Get-FileHash -LiteralPath $bat -Algorithm SHA256).Hash -ne $reviewed) { throw 'Swarlex-Manager.bat changed during the checks - nothing was signed or published.' }
+# dist gets the expected bytes from memory, not whatever the file holds now; it is checked again after
+# signing. (This catches a careless change, not a hostile check.ps1 - that could read the key itself.)
 $dist = Join-Path $root 'dist'
 New-Item -ItemType Directory -Path $dist -Force | Out-Null
-Copy-Item -LiteralPath $bat -Destination $dist -Force
 $file = Join-Path $dist 'Swarlex-Manager.bat'
+[IO.File]::WriteAllBytes($file, $expected)
 $sha = "$file.sha256"
-$hash = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLower()
+$hash = $expectedHash.ToLower()
 [IO.File]::WriteAllText($sha, "$hash  Swarlex-Manager.bat`n")
 # Installed copies refuse an update without a valid signature (tools\sign.ps1)
 & powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot 'sign.ps1') -File $file
 if ($LASTEXITCODE -ne 0) { & $setVersion "$cur"; throw 'Signing failed, nothing was published.' }
 $sig = "$file.sig"
+foreach ($p in $bat, $file) {
+    if ((Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash -ne $expectedHash) { & $setVersion "$cur"; throw "$p is not the reviewed file - nothing was published." }
+}
 
 # 3. commit on a release branch, pull request, merge into main
 $msg = "v$Version`: $Notes"
@@ -129,7 +147,12 @@ if ($LASTEXITCODE -ne 0) { git checkout -q main; throw 'gh pr create failed' }
 & $gh pr merge $branch --repo $Repo --merge --delete-branch
 if ($LASTEXITCODE -ne 0) { git checkout -q main; throw 'gh pr merge failed (the pull request is open; merge it on GitHub)' }
 git checkout -q main
-git @git pull -q --ff-only origin main
+# Only the merge of this release comes down - anything else pushed to main meanwhile is left for you to read
+git @git fetch -q --no-tags origin main
+$p1 = "$(git rev-parse origin/main^1)".Trim()
+$p2 = "$(git rev-parse origin/main^2)".Trim()
+if ($p1 -ne $originBefore -or $p2 -ne $released) { throw "main on GitHub has commits besides this release - not pulling them. Read git log $originBefore..origin/main, then pull. (The release was not created.)" }
+git merge -q --ff-only origin/main
 git branch -q -D $branch 2>$null
 
 # 4. GitHub release (the tag is created on the merged commit)

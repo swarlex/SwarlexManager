@@ -2515,10 +2515,9 @@ if exist "!SWX_REPAIR_FILE!" for /f "usebackq tokens=1,* delims==" %%K in ("!SWX
     for %%W in (tools build patch spicetools spiceapply) do if /i "%%K"=="%%W" if "%%L"=="" (set "FIX_%%W=1") else set "FIX_%%W=%%L"
 )
 :: Missing tools or a missing build only matter here when something has to be put back
-if not defined FIX_patch (
-    set "FIX_build="
-    set "FIX_tools="
-)
+if not defined FIX_patch set "FIX_build="
+:: Patching itself needs no tools - only a rebuild does
+if not defined FIX_build set "FIX_tools="
 if not defined FIX_spiceapply set "FIX_spicetools="
 if not defined FIX_patch if not defined FIX_spiceapply exit /b 0
 set "FIX_DONE=0"
@@ -3193,6 +3192,12 @@ $failed = 0
 foreach ($d in $installs) {
     $asar = Join-Path $d.Resources 'app.asar'
     $orig = Join-Path $d.Resources '_app.asar'
+    # Uninject leaves vencord-uninjected-<build> so Repair and Auto Re-Patch keep that build off; Patch removes it
+    $offMark = Join-Path $env:SWX_DATA ('vencord-uninjected-' + $d.Name)
+    if (-not $d.Old) {
+        if ($mode -eq 'install') { Remove-Item -LiteralPath $offMark -Force -ErrorAction SilentlyContinue }
+        else { try { [IO.File]::WriteAllText($offMark, '') } catch { } }
+    }
     try {
         if ($mode -eq 'install') {
             $current = Get-Item -LiteralPath $asar -ErrorAction SilentlyContinue
@@ -4776,7 +4781,9 @@ try {
         } else {
             # Discord keeps the previous app-* folder after an update; if that one was patched, the update removed Vencord
             $wasPatched = @($f.Apps | Select-Object -Skip 1 | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'resources\_app.asar') }).Count -gt 0
-            if ($wasPatched -and $hasVencord) { Row fix $label "$ver - update removed Vencord"; $toPatch += $f.Name }
+            $uninjected = Test-Path -LiteralPath (Join-Path $env:SWX_DATA ('vencord-uninjected-' + $f.Name))
+            if ($wasPatched -and $uninjected) { Row info $label "$ver - Vencord uninjected, left off" }
+            elseif ($wasPatched -and $hasVencord) { Row fix $label "$ver - update removed Vencord"; $toPatch += $f.Name }
             else { Row info $label "$ver - not patched" }
         }
     }
