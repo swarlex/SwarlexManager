@@ -162,8 +162,8 @@ git @git push -q -u origin $branch
 if ($LASTEXITCODE -ne 0) { throw "git push failed - the change is committed on branch $branch (git checkout main, then git reset --soft main to undo)" }
 & $gh pr create --repo $Repo --base main --head $branch --title "Release v$Version" --body $Notes
 if ($LASTEXITCODE -ne 0) { git checkout -q main; throw 'gh pr create failed' }
-# Off the release branch first: merging the branch that is checked out makes gh pull main by itself,
-# which would bring in unread commits before the check below could stop them
+# Back on main before merging. (With --repo, gh leaves local branches alone and pulls nothing; the check
+# below decides what comes down.)
 git checkout -q main
 & $gh pr merge $branch --repo $Repo --merge --delete-branch
 if ($LASTEXITCODE -ne 0) { throw 'gh pr merge failed (the pull request is open; merge it on GitHub)' }

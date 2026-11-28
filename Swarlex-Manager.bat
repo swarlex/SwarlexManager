@@ -4792,8 +4792,11 @@ try {
     $keep = @()
     foreach ($n in $toPatch) {
         if (-not (Test-Path -LiteralPath (Join-Path $env:SWX_DATA ('vencord-uninjected-' + $n)))) { $keep += $n; continue }
-        $newest = @($flavors | Where-Object { $_.Name -eq $n })[0].Apps[0].FullName
-        if (Test-Path -LiteralPath (Join-Path $newest 'resources\_app.asar')) { $toUnpatch += $n }
+        $res = Join-Path @($flavors | Where-Object { $_.Name -eq $n })[0].Apps[0].FullName 'resources'
+        $asar = Get-Item -LiteralPath (Join-Path $res 'app.asar') -ErrorAction SilentlyContinue
+        # Only a missing or stub app.asar is a broken patch; a full one (Discord replaced the patch) starts fine
+        $broken = -not $asar -or $asar.PSIsContainer -or $asar.Length -lt 64KB
+        if ($broken -and (Test-Path -LiteralPath (Join-Path $res '_app.asar'))) { $toUnpatch += $n }
     }
     $toPatch = $keep
     if ($toPatch.Count -gt 0) {
