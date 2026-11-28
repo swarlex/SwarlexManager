@@ -2,6 +2,35 @@
 
 All notable changes. Downloads: [Releases](https://github.com/swarlex/SwarlexManager/releases).
 
+## 1.3.0
+Updates are now signed, Vencord and Spicetify can come back by themselves after an app update, and the
+command line grew.
+
+### Added
+- **Signed updates.** Swarlex only installs an update of itself that is signed with the maintainer's key
+  (`Swarlex-Manager.bat.sig` in the release). The SHA-256 alone came from the same release as the file, so
+  it could not stop a release published by someone who had taken over the GitHub account.
+- *Settings > [A] Auto Re-Patch*: at sign-in Swarlex quietly puts Vencord and Spicetify back when a
+  Discord or Spotify update removed them. What you uninjected or restored yourself stays off.
+- Command line: `autopatch`, `status` (what is installed, patched and running, as `key=value` lines),
+  `--version`, `--help`, and `--silent` after a command for scripts and scheduled tasks.
+- *Discord > [7] Vesktop* (shown when Vesktop is installed) makes Vesktop load the Vencord build Swarlex
+  makes, so your userplugins work there too - and switches it back.
+
+### Changed
+- Spicetify and Marketplace are installed from pinned releases whose SHA-256 is checked before anything
+  is unpacked, instead of running whatever install script is on their `main` branch at that moment.
+  Newer Spicetify versions still arrive through *[2] Update Spicetify*.
+
+### Fixed
+- Command-line runs without a keyboard (scheduled tasks, piped input) did not wait for Discord and
+  Spotify to close before patching, because `timeout` fails when input is redirected.
+- *Uninject* also restores the older Discord folder an update leaves behind. A patched one left there made
+  Repair report "update removed Vencord" and patch Discord again.
+- After *Restore Spotify*, Repair no longer puts Spicetify back once Spotify has updated itself.
+- Swarlex did not reopen after updating itself or an app when its folder name contained `&`.
+- *App Updater* could wait forever, unseen, on winget's first-run agreement prompt.
+
 ## 1.2.0
 ### Added
 - Backups include what Spicetify Marketplace installed (themes, extensions, snippets). Marketplace keeps them

@@ -55,8 +55,19 @@ Do not change `SWX_VERSION` - the version is bumped when a release is made.
    ```
 
 [tools/release.ps1](../tools/release.ps1) raises `SWX_VERSION`, runs the Build checks, commits on a branch
-`vx.y.z`, merges it into `main` by pull request and publishes the release with `Swarlex-Manager.bat` and its
-`.sha256` (GitHub CLI, signed in). GitHub Actions then checks the tag ([build.yml](workflows/build.yml)) and
+`vx.y.z`, merges it into `main` by pull request and publishes the release with `Swarlex-Manager.bat`, its
+`.sha256` and its signature `.sig` (GitHub CLI, signed in). The signature is made by
+[tools/sign.ps1](../tools/sign.ps1) with the release key in `%USERPROFILE%\.swarlex\release-key.xml`, which
+exists only on the maintainer's PC: installed copies refuse an update without it, so keep a backup of that
+file and never commit it. Next to it, `trusted-keys.txt` holds the public keys the script is expected to
+trust; signing stops when `$trustedKeys` in the script differs from it (`-RotateKeys` after a deliberate
+change) - a tripwire, not a guarantee. Before signing, `release.ps1` shows the full diff of the script,
+`tools/` and `.github/` since the last release made on this PC (`last-released-commit.txt`, also next to
+the key - back it up with it; on a PC without it, pass `-Since <your last release>`) and asks for
+confirmation. Read that diff:
+it is what stands between a taken-over GitHub account and a signed update. `release.ps1`, `check.ps1` and
+`sign.ps1` also come from the repository, so never pull commits you have not read and then release.
+GitHub Actions then checks the tag ([build.yml](workflows/build.yml)) and
 scans the release on VirusTotal ([virustotal.yml](workflows/virustotal.yml)). Every installed copy installs
 the update the next time it is opened.
 

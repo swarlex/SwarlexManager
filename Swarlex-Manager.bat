@@ -18,7 +18,7 @@ chcp 65001 >nul <nul
 set "SWX_SELF=%~f0"
 set "SWX_SELF_NAME=%~nx0"
 :: Bump SWX_VERSION for every release; the release workflow refuses a tag that does not match it
-set "SWX_VERSION=1.2.0"
+set "SWX_VERSION=1.3.0"
 set "SWX_REPO=swarlex/SwarlexManager"
 set "SWX_BASE_PATH=%PATH%"
 set "GIT_TERMINAL_PROMPT=0"
@@ -40,6 +40,18 @@ set "SWX_ELEVATED_RUN="
 if /i "%~1"=="--elevated" set "SWX_ELEVATED_RUN=1"
 if defined SWX_ELEVATED_RUN shift /1
 set "SWX_ARG1=%~1"
+
+:: Answered before anything is detected or logged
+if /i "%~1"=="--version" goto CLI_VERSION
+if /i "%~1"=="-v" goto CLI_VERSION
+if /i "%~1"=="--help" goto CLI_HELP
+if /i "%~1"=="-h" goto CLI_HELP
+if "%~1"=="/?" goto CLI_HELP
+:: "<command> --silent" runs the command again with no output and no input, for scripts and scheduled
+:: tasks. A question then gets no answer, so "restore" (which asks before it replaces anything) refuses.
+set "CLI_CMD="
+for %%C in (backup restore patch apply autopatch repair millennium) do if /i "%~1"=="%%C" set "CLI_CMD=%%C"
+if defined CLI_CMD if /i "%~2"=="--silent" goto CLI_SILENT
 set "SWX_LOADER=$f = [IO.File]::ReadAllText($env:SWX_SELF, [Text.Encoding]::UTF8); function Get-Block($n) { $m = '::SWX_PS' + '_BEGIN ' + $n; $i = $f.IndexOf($m); if ($i -lt 0) { exit 197 }; $s = $i + $m.Length; $f.Substring($s, $f.IndexOf('::SWX_PS' + '_END', $s) - $s) }; & ([ScriptBlock]::Create((Get-Block 'COMMON') + (Get-Block $env:SWX_PS_BLOCK)))"
 
 :: -------------------------------------------------------------
@@ -90,6 +102,7 @@ if exist "%SystemRoot%\System32\qprocess.exe" set "SWX_QPROC=1"
 call :REFRESH_PATH
 call :DETECT_PATHS
 call :LOAD_SETTINGS
+if /i "%~1"=="status" goto CLI_STATUS
 call :LOG_INIT
 
 :: CLI Arguments Support
@@ -98,6 +111,7 @@ if /i "%~1"=="backup" set "CLI_MODE=1" & goto ACTION_BACKUP_PROFILE
 if /i "%~1"=="restore" set "CLI_MODE=1" & goto ACTION_RESTORE_PROFILE
 if /i "%~1"=="patch" set "CLI_MODE=1" & goto ACTION_BUILD_AND_INJECT
 if /i "%~1"=="apply" set "CLI_MODE=1" & goto ACTION_SPICETIFY_APPLY
+if /i "%~1"=="autopatch" set "CLI_MODE=1" & goto ACTION_AUTOPATCH
 if /i "%~1"=="repair" set "CLI_MODE=1" & goto ACTION_REPAIR
 if /i "%~1"=="millennium" set "CLI_MODE=1" & goto ACTION_MILL_INSTALL
 
@@ -129,6 +143,73 @@ if not defined SHOWN_INTRO (
 )
 
 goto MAIN_MENU
+
+:: -------------------------------------------------------------
+:: COMMAND LINE: --version, --help, status
+:: -------------------------------------------------------------
+:CLI_SILENT
+:: A new cmd rather than "call": call doubles ^ in the path. ^" keeps the path quoted on this line.
+"%ComSpec%" /d /s /c ^""%SWX_SELF%" %CLI_CMD%^" <nul >nul 2>&1
+exit /b !errorlevel!
+
+:CLI_VERSION
+echo Swarlex Manager %SWX_VERSION%
+exit /b 0
+
+:CLI_HELP
+echo Swarlex Manager %SWX_VERSION%
+echo.
+echo Usage: %SWX_SELF_NAME% [command] [--silent]
+echo.
+echo   [no command]    open the menu
+echo   discord         open the Discord menu  [also: spotify, steam, settings]
+echo   patch           build Vencord and patch it into Discord
+echo   apply           apply Spicetify to Spotify
+echo   autopatch       put Vencord and Spicetify back, only if an app update removed them
+echo   repair          scan for problems and fix them
+echo   millennium      install or update Millennium for Steam
+echo   backup          save a full backup .zip on the Desktop
+echo   restore         restore the newest backup [asks before it replaces anything]
+echo   status          print what is installed, patched and running
+echo   --version       print the version
+echo   --help          print this text
+echo.
+echo   --silent after a command: no output, no questions. Exit code 0 means it worked.
+exit /b 0
+
+:CLI_STATUS
+:: key=value lines for scripts. Nothing here uses the network; "updates" is what the last background
+:: check found.
+call :DETECT_STATUS
+set "ST_DISCORD=offline"
+for %%N in (Discord DiscordCanary DiscordPTB DiscordDevelopment Vesktop) do if defined RUN_%%N set "ST_DISCORD=running"
+if !FLAVOR_COUNT! EQU 0 if not defined RUN_Vesktop if not exist "%APPDATA%\vesktop\" set "ST_DISCORD=not-installed"
+set "ST_VENCORD=missing"
+if exist "!VENCORD_DIR!\package.json" (
+    set "ST_VENCORD=installed"
+    if exist "!VENCORD_DIR!\dist\patcher.js" set "ST_VENCORD=built"
+    if defined VENCORD_OFF set "ST_VENCORD=not-patched"
+    if "!DISCORD_PATCHED!"=="1" set "ST_VENCORD=patched"
+)
+set "ST_SPOTIFY=not-installed"
+if exist "!SPOTIFY_DIR!\Spotify.exe" set "ST_SPOTIFY=offline"
+if defined RUN_Spotify set "ST_SPOTIFY=running"
+set "ST_SPICE=missing"
+if defined SPICE_OFF set "ST_SPICE=not-applied"
+if exist "!SPOTIFY_DIR!\Apps\xpui\" set "ST_SPICE=applied"
+set "ST_STEAM=not-installed"
+if exist "!STEAM_DIR!\steam.exe" set "ST_STEAM=offline"
+if defined RUN_Steam set "ST_STEAM=running"
+echo version=!SWX_VERSION!
+echo discord=!ST_DISCORD!
+echo vencord=!ST_VENCORD!
+echo spotify=!ST_SPOTIFY!
+echo spicetify=!ST_SPICE!
+echo steam=!ST_STEAM!
+echo millennium=!MILL_STATE!
+echo updates=!UPD_NOTE!
+echo swarlex_update=!SWX_UPD!
+exit /b 0
 
 :: -------------------------------------------------------------
 :: DYNAMIC CENTERING SUBROUTINE
@@ -401,7 +482,8 @@ if not "!KILL_SCOPE!"=="all" (
     taskkill /F /IM Discord.exe /IM DiscordCanary.exe /IM DiscordPTB.exe /IM DiscordDevelopment.exe /T >nul 2>&1
 )
 set "DISCORD_KILLED=1"
-if defined DISCORD_WAS_RUNNING timeout /t 2 >nul 2>&1
+:: ping is the delay because timeout fails when input is redirected (--silent, scheduled runs)
+if defined DISCORD_WAS_RUNNING ping -n 3 127.0.0.1 >nul 2>&1
 exit /b 0
 
 :KILL_SPOTIFY
@@ -410,7 +492,7 @@ set "SPOTIFY_WAS_RUNNING="
 if defined RUN_Spotify set "SPOTIFY_WAS_RUNNING=1"
 set "SPOTIFY_KILLED=1"
 taskkill /F /IM Spotify.exe /IM SpotifyUpdate.exe /IM SpotifyMigrator.exe >nul 2>&1
-if defined SPOTIFY_WAS_RUNNING timeout /t 1 >nul 2>&1
+if defined SPOTIFY_WAS_RUNNING ping -n 2 127.0.0.1 >nul 2>&1
 exit /b 0
 
 :: -------------------------------------------------------------
@@ -484,6 +566,8 @@ if exist "!VENCORD_DIR!\package.json" (
 :: updated itself) only has the .spa. The backup entry in config-xpui.ini survives restores and updates.
 set "SPICE_OFF="
 if exist "!SPOTIFY_DIR!\Apps\xpui\" (
+    rem Applied again by any route, Update Spicetify or a terminal: the Restore Spotify marker no longer holds
+    if exist "!SWX_DATA!\spicetify-restored" del /f /q "!SWX_DATA!\spicetify-restored" >nul 2>&1
     set "SPICETIFY_DOT=!C_GREEN!●!C_RESET!"
     set "SPICETIFY_TXT=!C_GREEN!Applied       !C_RESET!"
 ) else (
@@ -748,7 +832,7 @@ where spicetify >nul 2>&1
 if errorlevel 1 (
     echo.
     echo !INDENT!!C_YELLOW![*] Spicetify CLI not found. Installing automatically...!C_RESET!
-    powershell -NoProfile -ExecutionPolicy Bypass -Command "[Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12; try { iwr -useb https://raw.githubusercontent.com/spicetify/cli/main/install.ps1 | iex } catch { exit 1 }"
+    call :RUN_PS SPICEINSTALL
     call :REFRESH_PATH
     where spicetify >nul 2>&1
     if errorlevel 1 (
@@ -896,13 +980,20 @@ echo !INDENT!  !C_WHITE![!C_YELLOW!4!C_WHITE!]  !C_YELLOW!QuickCSS!C_WHITE!     
 echo.
 echo !INDENT!  !C_WHITE![!C_CYAN!5!C_WHITE!]  !C_CYAN!Clean Cache!C_WHITE!         Clear Discord Cache - Login Is Kept!C_RESET!
 echo !INDENT!  !C_WHITE![!C_RED!6!C_WHITE!]  !C_RED!Uninject!C_WHITE!            Restore Discord to Default State!C_RESET!
+:: Only with Vesktop installed (its data folder exists)
+set "V_MAX=6"
+if exist "%APPDATA%\vesktop\" (
+    set "V_MAX=7"
+    echo.
+    echo !INDENT!  !C_WHITE![!C_BLUE!7!C_WHITE!]  !C_BLUE!Vesktop!C_WHITE!             Use Your Vencord Build in Vesktop!C_RESET!
+)
 echo.
 echo !INDENT!  !C_WHITE![!C_GRAY!0!C_WHITE!]  !C_GRAY!Back!C_WHITE!                Return to Main Menu!C_RESET!
 echo.
 echo !INDENT!!C_GRAY!────────────────────────────────────────────────────────────────!C_RESET!
 echo.
 set "V_CHOICE="
-set /p "V_CHOICE=!PROMPT_INDENT!!C_CYAN!›!C_WHITE! Select an action [0-6]: !C_RESET!"
+set /p "V_CHOICE=!PROMPT_INDENT!!C_CYAN!›!C_WHITE! Select an action [0-!V_MAX!]: !C_RESET!"
 if not defined V_CHOICE (
     call :NO_INPUT || goto EXIT_SCRIPT
     goto MENU_VENCORD
@@ -916,9 +1007,16 @@ if "!V_CHOICE!"=="3" goto MENU_USERPLUGINS
 if "!V_CHOICE!"=="4" goto ACTION_EDIT_QUICKCSS
 if "!V_CHOICE!"=="5" goto ACTION_DISCORD_CLEAN_CACHE
 if "!V_CHOICE!"=="6" goto ACTION_UNINJECT
+if "!V_CHOICE!"=="7" if "!V_MAX!"=="7" goto ACTION_VESKTOP
 if "!V_CHOICE!"=="0" goto MAIN_MENU
 if /i "!V_CHOICE!"=="b" goto MAIN_MENU
 
+goto MENU_VENCORD
+
+:ACTION_VESKTOP
+echo.
+call :RUN_PS VESKTOP
+call :CENTER_PAUSE
 goto MENU_VENCORD
 
 :ACTION_CYCLE_DISCORD_TARGET
@@ -1344,6 +1442,7 @@ if errorlevel 1 (
 ) else (
     set "RC=0"
     set "LOG_RESULT=applied"
+    del /f /q "!SWX_DATA!\spicetify-restored" >nul 2>&1
     echo !INDENT!  !C_GREEN![+] Spicetify applied successfully.!C_RESET!
     rem spicetify apply restarts Spotify on its own, so this runs regardless of the Reopen Apps setting
     set "SPOTIFY_KILLED="
@@ -1382,6 +1481,8 @@ if errorlevel 1 (
 ) else (
     echo !INDENT!  !C_GREEN![+] Spotify restored to default clean state.!C_RESET!
     call :LOG "Restore Spotify" "Spicetify removed from Spotify"
+    rem Repair and Auto Re-Patch leave Spicetify off from now on; applying it again removes the marker
+    type nul > "!SWX_DATA!\spicetify-restored" 2>nul
 )
 call :RESTART_SPOTIFY_PROC
 call :CENTER_PAUSE
@@ -1904,6 +2005,7 @@ if errorlevel 1 (
     exit /b 1
 )
 echo !INDENT!  !C_GREEN![+] Spicetify applied - your themes and extensions are back.!C_RESET!
+del /f /q "!SWX_DATA!\spicetify-restored" >nul 2>&1
 :: spicetify apply starts Spotify itself
 set "SPOTIFY_KILLED="
 call :START_SPOTIFY_PROC
@@ -2121,13 +2223,23 @@ if /i "!CFG_AUTOUPD!"=="on" (
 ) else (
     echo !INDENT!  !C_WHITE![!C_GREEN!9!C_WHITE!]  !C_GREEN!Auto-Update         !C_GRAY!Off              !C_GRAY![Ask First]!C_RESET!
 )
+:: On = a sign-in entry (HKCU Run) that starts this very file with "autopatch --silent"
+set "AP_ON="
+:: Any entry counts (also one left by a copy in another folder): [A] then removes it, and [A] again
+:: writes one for this copy. Comparing the path itself fails for names with non-ASCII letters.
+reg query "HKCU\Software\Microsoft\Windows\CurrentVersion\Run" /v SwarlexAutoPatch >nul 2>&1 && set "AP_ON=1"
+if defined AP_ON (
+    echo !INDENT!  !C_WHITE![!C_GREEN!A!C_WHITE!]  !C_GREEN!Auto Re-Patch       !C_GREEN!On               !C_GRAY![At Sign-In]!C_RESET!
+) else (
+    echo !INDENT!  !C_WHITE![!C_GREEN!A!C_WHITE!]  !C_GREEN!Auto Re-Patch       !C_GRAY!Off              !C_GRAY![After App Updates]!C_RESET!
+)
 echo.
 echo !INDENT!  !C_WHITE![!C_GRAY!0!C_WHITE!]  !C_GRAY!Back                !C_WHITE!Return to Main Menu!C_RESET!
 echo.
 echo !INDENT!!C_GRAY!────────────────────────────────────────────────────────────────!C_RESET!
 echo.
 set "ST_CHOICE="
-set /p "ST_CHOICE=!PROMPT_INDENT!!C_YELLOW!›!C_WHITE! Select an option [0-9]: !C_RESET!"
+set /p "ST_CHOICE=!PROMPT_INDENT!!C_YELLOW!›!C_WHITE! Select an option [0-9, A]: !C_RESET!"
 if not defined ST_CHOICE (
     call :NO_INPUT || goto EXIT_SCRIPT
     goto MENU_SETTINGS
@@ -2157,6 +2269,12 @@ if "!ST_CHOICE!"=="9" (
     if /i "!CFG_AUTOUPD!"=="on" (set "CFG_AUTOUPD=off") else (set "CFG_AUTOUPD=on")
     call :SAVE_SETTINGS
     call :DLOG INFO "Auto-Update set to !CFG_AUTOUPD!"
+    goto MENU_SETTINGS
+)
+if /i "!ST_CHOICE!"=="a" (
+    if defined AP_ON (set "SWX_AP_MODE=off") else set "SWX_AP_MODE=on"
+    call :RUN_PS AUTOPATCHREG
+    if errorlevel 1 call :CENTER_PAUSE
     goto MENU_SETTINGS
 )
 if "!ST_CHOICE!"=="6" (
@@ -2386,6 +2504,37 @@ for %%K in (tools safedir gitlock gitabort recover build patch unpatch spicetool
     if defined FIX_%%K call :REPAIR_DO %%K
 )
 exit /b 0
+
+:ACTION_AUTOPATCH
+:: "autopatch", run at sign-in by Settings > Auto Re-Patch. Puts Vencord and Spicetify back only where
+:: REPAIRSCAN sees that an app update removed them; what was uninjected or restored on purpose stays off.
+call :RUN_PS REPAIRSCAN
+if errorlevel 99 exit /b 1
+for %%K in (tools build patch spicetools spiceapply) do set "FIX_%%K="
+if exist "!SWX_REPAIR_FILE!" for /f "usebackq tokens=1,* delims==" %%K in ("!SWX_REPAIR_FILE!") do (
+    for %%W in (tools build patch spicetools spiceapply) do if /i "%%K"=="%%W" if "%%L"=="" (set "FIX_%%W=1") else set "FIX_%%W=%%L"
+)
+:: Missing tools or a missing build only matter here when something has to be put back
+if not defined FIX_patch set "FIX_build="
+:: Patching itself needs no tools - only a rebuild does
+if not defined FIX_build set "FIX_tools="
+if not defined FIX_spiceapply set "FIX_spicetools="
+if not defined FIX_patch if not defined FIX_spiceapply exit /b 0
+set "FIX_DONE=0"
+set "FIX_FAILED=0"
+:: spicetify apply starts Spotify by itself; at sign-in that should only happen when it was already open
+:: or Reopen Apps is "Always"
+if defined FIX_spiceapply (
+    call :PROBE_PROCS
+    if not defined RUN_Spotify if /i not "!CFG_RELAUNCH!"=="always" set "SPICETIFY_FLAGS=!SPICETIFY_FLAGS! --no-restart"
+)
+for %%K in (tools build patch spicetools spiceapply) do if defined FIX_%%K call :REPAIR_DO %%K
+if "!FIX_FAILED!"=="0" (
+    call :LOG "Auto Re-Patch" "put back after an app update"
+    exit /b 0
+)
+call :LOG "Auto Re-Patch" "failed - see swarlex.log"
+exit /b 1
 
 :REPAIR_DO
 set "FX=%~1"
@@ -2734,9 +2883,29 @@ function Write-History([string]$action, [string]$result) {
 #   auto     used at start with Auto-Update on: silent unless a newer version exists, which is then
 #            installed like "install". Exit 0 = installed, 10 = nothing to do, 11 = GitHub unreachable.
 #   install  download that release's Swarlex-Manager.bat, check its SHA-256 against the release's
-#            .sha256 file and that it really is Swarlex at that version, then write a helper that swaps
-#            the file once this window is closed (the old copy is kept as Swarlex-Manager.previous.bat).
+#            .sha256 file, its signature (.sig) against $trustedKeys and that it really is Swarlex at
+#            that version, then write a helper that swaps the file once this window is closed (the old
+#            copy is kept as Swarlex-Manager.previous.bat).
 # SWX_TEST_RELEASE (a JSON file shaped like GitHub's release) replaces the online lookup in tests.
+# The SHA-256 only proves the download arrived intact - it comes from the same release. The signature
+# proves who published it: releases are signed with a key that never leaves the maintainer's PC
+# (tools\sign.ps1), so a release made by someone who took over the GitHub account is refused.
+# A replacement key is added here, in a release signed with the old one, before the old one is retired.
+$trustedKeys = @(
+    '<RSAKeyValue><Modulus>os9FxGhI22cdlQaotP1icjfRLGmWj3SIJ7vo9qgyj3+9ygbuJT8mxVdTrLsYkJ7b2RoooSg7T5S1v1j8iXRz5vLqQdSFb7m5fA73y68wzqEcGbW7MIf4GBGFXnKBKv9EcnK6sRZJTgsSAnNiYU5oFLvijOZ450vTCUcFJ+hY3Ugm15qVFaMAAL9Jubk051RKIpnNEys8tW1IeiQ2M06TPGSwroLtBl8mR83pmVVoOw0bed+sdjVLon32K4Srr9L8o0lYLo/nks1Sk62fkIgGyP2SJmlW/uTw+KJRkn24eP5HN7caespKDt2Zgz09hsSsz+1oLeVUepjXJCLo3I/etBfGgdhvhkDOiZ+RlCJymX3PwhTic5UWWbbSnnHk1mVkmhsoNmcZWTSQHYsh/fIMt3W7Qt1Y/7p2O4lwav7B3SL6Dt68KC5I2MC4gh51xcGJJLP8gui0hXaOCOorEx5VzTQhL3X3AARMVbJ4+UcEXkfpDSE5DnUctg7bwMq9FCVp</Modulus><Exponent>AQAB</Exponent></RSAKeyValue>'
+)
+function Test-ReleaseSignature([string]$file, [string]$sigFile) {
+    $bytes = [IO.File]::ReadAllBytes($file)
+    $sig = [Convert]::FromBase64String(([IO.File]::ReadAllText($sigFile)).Trim())
+    foreach ($key in $trustedKeys) {
+        $rsa = New-Object Security.Cryptography.RSACryptoServiceProvider
+        try {
+            $rsa.FromXmlString($key)
+            if ($rsa.VerifyData($bytes, 'SHA256', $sig)) { return $true }
+        } finally { $rsa.Dispose() }
+    }
+    return $false
+}
 $repo = $env:SWX_REPO
 $cur = $env:SWX_VERSION
 $work = Join-Path $env:TEMP 'swarlex-update'
@@ -2773,7 +2942,7 @@ if ($env:SWX_SU_MODE -eq 'check') {
     $changes = @(([string]$rel.body) -split '(?m)^\s*---\s*$')[0]
     $notes = @($changes -split "`r?`n" |
         Where-Object { $_ -notmatch 'SHA-256' } |
-        ForEach-Object { ($_ -replace '^[\s#>*-]+', '' -replace '\[([^\]]+)\]\([^)]+\)', '$1' -replace '\*|`', '').Trim() } | Where-Object { $_ } | Select-Object -First 10)
+        ForEach-Object { ($_ -replace '[\x00-\x08\x0B-\x1F\x7F]', '' -replace '^[\s#>*-]+', '' -replace '\[([^\]]+)\]\([^)]+\)', '$1' -replace '\*|`', '').Trim() } | Where-Object { $_ } | Select-Object -First 10)
     if ($notes.Count) {
         Write-Host ''
         Write-Host ($pad + "What's new:") -ForegroundColor White
@@ -2785,18 +2954,23 @@ if ($env:SWX_SU_MODE -eq 'check') {
 try {
     $batAsset = @($rel.assets | Where-Object { $_.name -eq 'Swarlex-Manager.bat' })[0]
     $shaAsset = @($rel.assets | Where-Object { $_.name -eq 'Swarlex-Manager.bat.sha256' })[0]
+    $sigAsset = @($rel.assets | Where-Object { $_.name -eq 'Swarlex-Manager.bat.sig' })[0]
     if (-not $batAsset -or -not $shaAsset) { throw 'the release has no Swarlex-Manager.bat and .sha256 to download' }
+    if (-not $sigAsset) { throw 'the release is not signed (no Swarlex-Manager.bat.sig) - not installing it' }
     if (Test-Path -LiteralPath $work) { Remove-Item -LiteralPath $work -Recurse -Force }
     New-Item -ItemType Directory -Path $work | Out-Null
     $newFile = Join-Path $work 'Swarlex-Manager.bat'
     $shaFile = Join-Path $work 'Swarlex-Manager.bat.sha256'
+    $sigFile = Join-Path $work 'Swarlex-Manager.bat.sig'
     $wc = New-Object Net.WebClient
     $wc.Headers.Add('User-Agent', 'Swarlex-Manager')
     $wc.DownloadFile([string]$batAsset.browser_download_url, $newFile)
     $wc.DownloadFile([string]$shaAsset.browser_download_url, $shaFile)
+    $wc.DownloadFile([string]$sigAsset.browser_download_url, $sigFile)
     $expected = (([IO.File]::ReadAllText($shaFile)).Trim() -split '\s+')[0]
     $actual = (Get-FileHash -LiteralPath $newFile -Algorithm SHA256).Hash
     if (-not $expected -or $actual -ne $expected) { throw 'the download is corrupted - its SHA-256 does not match the release' }
+    if (-not (Test-ReleaseSignature $newFile $sigFile)) { throw 'the release is not signed by the Swarlex maintainer - not installing it' }
     $text = [IO.File]::ReadAllText($newFile)
     if ($text -notmatch '::SWX_PS_BEGIN COMMON' -or $text -notmatch ('(?m)^set "SWX_VERSION=' + [regex]::Escape($latest) + '"')) {
         throw ('the downloaded file is not Swarlex Manager v' + $latest)
@@ -2819,7 +2993,8 @@ try {
         'pause',
         'exit /b 1',
         ':done',
-        ('start "" cmd /d /c ""' + $env:SWX_SELF + '""'),
+        # ^" keeps the path inside quotes for this batch line, so & in a folder name stays literal
+        ('start "" cmd /d /s /c ^""' + $env:SWX_SELF + '"^"'),
         '(goto) 2>nul & del "%~f0"'
     )
     [IO.File]::WriteAllText($helper, ($lines -join "`r`n") + "`r`n", (New-Object Text.UTF8Encoding $false))
@@ -2832,6 +3007,90 @@ try {
 } catch {
     Say ('[x] Update failed: ' + $_.Exception.Message) 'Red'
     Write-History 'Swarlex update' ('failed - ' + $_.Exception.Message)
+    exit 1
+}
+::SWX_PS_END
+
+::SWX_PS_BEGIN AUTOPATCHREG
+# SWX_AP_MODE on / off: adds or removes the sign-in entry of Settings > Auto Re-Patch. The inner
+# "cmd /c" matters: "start" on a .bat alone would leave a console window open at a prompt.
+$key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run'
+try {
+    if ($env:SWX_AP_MODE -eq 'on') {
+        # The outer cmd must see the whole inner command line inside quotes: ^" hides the outer pair
+        # from it, so & and ^ in the path stay literal. %NAME% would still expand, so such paths are refused.
+        if ($env:SWX_SELF.Contains('%')) { throw 'the path of Swarlex-Manager.bat contains %, which a sign-in entry cannot hold - move it to another folder' }
+        $cmd = 'cmd.exe /d /c start "" /min cmd.exe /d /s /c ^""' + $env:SWX_SELF + '" autopatch --silent^"'
+        Set-ItemProperty -Path $key -Name 'SwarlexAutoPatch' -Value $cmd
+    } else {
+        Remove-ItemProperty -Path $key -Name 'SwarlexAutoPatch' -ErrorAction SilentlyContinue
+    }
+    Write-Log 'INFO' ('Auto Re-Patch set to ' + $env:SWX_AP_MODE)
+    exit 0
+} catch {
+    Say ('[x] Could not change Auto Re-Patch: ' + $_.Exception.Message) 'Red'
+    exit 1
+}
+::SWX_PS_END
+
+::SWX_PS_BEGIN VESKTOP
+# Vesktop ships its own Vencord, so there is nothing to patch. What it can do is load another Vencord
+# build: "vencordDir" in its state.json (Vesktop's own setting "Vencord Location"). This points that at
+# the build Swarlex makes, userplugins included, or removes it again. Vesktop rewrites state.json when
+# it closes, so it is closed first and reopened afterwards if it was running.
+$dist = Join-Path $env:SWX_VENCORD_DIR 'dist'
+$stateFile = Join-Path $env:APPDATA 'vesktop\state.json'
+if (-not (Test-Path -LiteralPath (Split-Path $stateFile -Parent))) { Say '[x] Vesktop is not installed.' 'Red'; exit 1 }
+try {
+    $state = if (Test-Path -LiteralPath $stateFile) { [IO.File]::ReadAllText($stateFile) | ConvertFrom-Json } else { $null }
+    if (-not $state) { $state = New-Object psobject }
+    $current = [string]$state.vencordDir
+    $isOurs = $current -and ([IO.Path]::GetFullPath($current).TrimEnd('\') -ieq [IO.Path]::GetFullPath($dist))
+    if ($isOurs) {
+        Say '[*] Vesktop is using your Vencord build.' 'Cyan'
+        $question = "Switch Vesktop back to its own Vencord? [Y/N]"
+    } else {
+        foreach ($f in 'vencordDesktopMain.js', 'vencordDesktopPreload.js', 'vencordDesktopRenderer.js') {
+            if (-not (Test-Path -LiteralPath (Join-Path $dist $f))) {
+                Say '[x] Your Vencord build has no Vesktop files yet - run [1] Patch Discord first.' 'Red'
+                exit 1
+            }
+        }
+        if ($current) { Say ('[*] Vesktop loads Vencord from: ' + $current) 'Cyan' } else { Say '[*] Vesktop is using its own Vencord.' 'Cyan' }
+        $question = 'Use your Vencord build, with your userplugins, in Vesktop? [Y/N]'
+    }
+    $answer = "$(Read-Host ($pad + $question))".Trim()
+    if ($answer -notmatch '^(y|yes)$') { exit 0 }
+
+    # Only this desktop session's Vesktop, and only one installed in this account's own folder: an elevated
+    # Swarlex can see other users' processes, and must never close or start a program of theirs
+    $session = (Get-Process -Id $PID).SessionId
+    $mine = @(Get-Process vesktop -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session })
+    $exe = @($mine | ForEach-Object { $_.Path } | Where-Object { $_ -and $_.StartsWith($env:LOCALAPPDATA + '\', 'OrdinalIgnoreCase') })[0]
+    $mine | Stop-Process -Force -ErrorAction SilentlyContinue
+    if ($mine.Count) { Start-Sleep -Seconds 2 }
+    if ($isOurs) { $state.PSObject.Properties.Remove('vencordDir') }
+    else { $state | Add-Member -NotePropertyName vencordDir -NotePropertyValue $dist -Force }
+    $tmp = $stateFile + '.swarlex-new'
+    [IO.File]::WriteAllText($tmp, ($state | ConvertTo-Json -Depth 20), (New-Object Text.UTF8Encoding $false))
+    Move-Item -LiteralPath $tmp -Destination $stateFile -Force
+    if ($isOurs) {
+        Say '[+] Vesktop is back on its own Vencord.' 'Green'
+        Write-History 'Vesktop' 'back on its own Vencord'
+    } else {
+        Say '[+] Vesktop now loads your Vencord build.' 'Green'
+        Say '    After [1] Patch Discord or [2] Update Vencord, restart Vesktop to load the new build.' 'DarkGray'
+        Write-History 'Vesktop' 'uses the Swarlex Vencord build'
+    }
+    # explorer.exe starts it with normal rights when Swarlex itself runs as Administrator
+    if ($exe -and $env:CFG_RELAUNCH -ne 'never') {
+        if ($env:IS_ADMIN -eq '1') { Start-Process explorer.exe -ArgumentList ('"' + $exe + '"') } else { Start-Process -FilePath $exe }
+    } elseif ($mine.Count -and -not $exe) {
+        Say '    Vesktop was closed - start it again.' 'DarkGray'
+    }
+    exit 0
+} catch {
+    Say ('[x] Vesktop was not changed: ' + $_.Exception.Message) 'Red'
     exit 1
 }
 ::SWX_PS_END
@@ -2901,11 +3160,17 @@ $installs = @()
 foreach ($name in 'Discord', 'DiscordPTB', 'DiscordCanary', 'DiscordDevelopment') {
     $root = Join-Path $env:LOCALAPPDATA $name
     if (-not (Test-Path -LiteralPath $root)) { continue }
-    $app = Get-ChildItem -LiteralPath $root -Directory -Filter 'app-*' -ErrorAction SilentlyContinue |
+    $apps = @(Get-ChildItem -LiteralPath $root -Directory -Filter 'app-*' -ErrorAction SilentlyContinue |
         Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'resources') } |
-        Sort-Object LastWriteTime -Descending |
-        Select-Object -First 1
-    if ($app) { $installs += [pscustomobject]@{ Name = $name; Resources = (Join-Path $app.FullName 'resources') } }
+        Sort-Object LastWriteTime -Descending)
+    # Install patches the newest app-* folder. Uninstall also restores the older ones Discord keeps after
+    # an update: a patched one left there makes Repair and Auto Re-Patch think an update removed Vencord.
+    if ($mode -ne 'install') { $pick = $apps } else { $pick = @($apps | Select-Object -First 1) }
+    $first = $true
+    foreach ($app in $pick) {
+        $installs += [pscustomobject]@{ Name = $name; Resources = (Join-Path $app.FullName 'resources'); Old = -not $first }
+        $first = $false
+    }
 }
 # "all", one build, or a comma list of builds (Repair fixes only the broken ones)
 $target = $env:SWX_TARGET_DISCORD
@@ -2927,6 +3192,12 @@ $failed = 0
 foreach ($d in $installs) {
     $asar = Join-Path $d.Resources 'app.asar'
     $orig = Join-Path $d.Resources '_app.asar'
+    # Uninject leaves vencord-uninjected-<build> so Repair and Auto Re-Patch keep that build off; Patch removes it
+    $offMark = Join-Path $env:SWX_DATA ('vencord-uninjected-' + $d.Name)
+    if (-not $d.Old) {
+        if ($mode -eq 'install') { Remove-Item -LiteralPath $offMark -Force -ErrorAction SilentlyContinue }
+        else { try { [IO.File]::WriteAllText($offMark, '') } catch { } }
+    }
     try {
         if ($mode -eq 'install') {
             $current = Get-Item -LiteralPath $asar -ErrorAction SilentlyContinue
@@ -2947,13 +3218,15 @@ foreach ($d in $installs) {
             Say "[+] $($d.Name): patched" 'Green'
             Write-Log 'INFO' "Patched $($d.Resources)"
         } else {
-            if (-not (Test-Path -LiteralPath $orig)) { Say "[-] $($d.Name): not patched" 'DarkGray'; continue }
+            if (-not (Test-Path -LiteralPath $orig)) { if (-not $d.Old) { Say "[-] $($d.Name): not patched" 'DarkGray' }; continue }
             if (Test-Path -LiteralPath $asar) { Remove-Item -LiteralPath $asar -Recurse -Force }
             Move-Item -LiteralPath $orig -Destination $asar
-            Say "[+] $($d.Name): restored" 'Green'
+            Say ("[+] $($d.Name): restored" + $(if ($d.Old) { ' (older folder ' + (Split-Path (Split-Path $d.Resources -Parent) -Leaf) + ')' } else { '' })) 'Green'
             Write-Log 'INFO' "Restored the original app.asar in $($d.Resources)"
         }
     } catch {
+        # An older folder Discord is still removing must not turn a working Uninject into a failure
+        if ($d.Old) { Say "[!] $($d.Name), older folder: $($_.Exception.Message)" 'Yellow'; continue }
         Say "[x] $($d.Name): $($_.Exception.Message)" 'Red'
         $failed++
     }
@@ -3114,6 +3387,94 @@ switch ($outcome) {
         exit 1
     }
 }
+::SWX_PS_END
+
+::SWX_PS_BEGIN SPICEINSTALL
+# Installs one pinned Spicetify release and, if wanted, Spicetify Marketplace - the same steps as their
+# install scripts, but every download must match the SHA-256 below (GitHub's digest of that release
+# file), so nothing a later change to their repositories or releases brings in runs here unchecked.
+# Newer Spicetify versions arrive afterwards through [2] Update Spicetify ("spicetify upgrade").
+# To move the pin: take the new release's file digests from the GitHub API and update all values.
+$spiceVer = '2.46.7'
+$spiceZips = @{
+    x64   = 'c5a723d31eae529ba13f6922a7a027124238c7f3da7edd182a73eab03c447e9e'
+    arm64 = '301edfe13f9a6ce7757d36abc975e0dd3b080cd13d24825fae1f8e83c0ccadea'
+    x32   = '2dc7e44c5e1da5acb2c36c64becba2c5715e4d3e1c790fd5b27fc0926034581e'
+}
+$marketVer = '1.0.12'
+$marketSha = '43c8ccff189636cf2a8e8b5ca77e87487d22599ff8dc53b692170f92cbbb4e16'
+$dir = Join-Path $env:LOCALAPPDATA 'spicetify'
+$flags = @(($env:SPICETIFY_FLAGS -split ' ') | Where-Object { $_ })
+
+function Get-Checked([string]$url, [string]$sha, [string]$outFile) {
+    $wc = New-Object Net.WebClient
+    $wc.Headers.Add('User-Agent', 'Swarlex-Manager')
+    $wc.DownloadFile($url, $outFile)
+    if ((Get-FileHash -LiteralPath $outFile -Algorithm SHA256).Hash -ne $sha.ToUpper()) {
+        Remove-Item -LiteralPath $outFile -Force
+        throw ((Split-Path $url -Leaf) + ' does not match its pinned SHA-256 - not installing it')
+    }
+}
+
+$tmp = Join-Path $env:TEMP ('swarlex-spicetify-' + [guid]::NewGuid().ToString('N'))
+try {
+    New-Item -ItemType Directory -Path $tmp | Out-Null
+    $arch = switch ($env:PROCESSOR_ARCHITECTURE) { 'AMD64' { 'x64' } 'ARM64' { 'arm64' } default { 'x32' } }
+    $name = 'spicetify-' + $spiceVer + '-windows-' + $arch + '.zip'
+    Say ('[*] Downloading Spicetify ' + $spiceVer + '...') 'Cyan'
+    $zip = Join-Path $tmp $name
+    Get-Checked ('https://github.com/spicetify/cli/releases/download/v' + $spiceVer + '/' + $name) $spiceZips[$arch] $zip
+    Expand-Archive -LiteralPath $zip -DestinationPath $dir -Force
+    if (-not (Test-Path -LiteralPath (Join-Path $dir 'spicetify.exe'))) { throw 'spicetify.exe is missing from the download' }
+    $userPath = [Environment]::GetEnvironmentVariable('PATH', 'User')
+    if (@($userPath -split ';') -notcontains $dir) {
+        [Environment]::SetEnvironmentVariable('PATH', ((@($userPath -split ';' | Where-Object { $_ }) + $dir) -join ';'), 'User')
+    }
+    if (@($env:PATH -split ';') -notcontains $dir) { $env:PATH = $env:PATH + ';' + $dir }
+    Say ('[+] Spicetify ' + $spiceVer + ' installed (SHA-256 verified).') 'Green'
+    Write-History 'Install Spicetify' ('v' + $spiceVer)
+
+    # Marketplace: Enter means yes, as in Spicetify's installer. Without a keyboard (--silent) it is skipped.
+    $wantMarket = $false
+    try { $interactive = -not [Console]::IsInputRedirected } catch { $interactive = $false }
+    if ($interactive) { $wantMarket = "$(Read-Host ($pad + 'Also install Spicetify Marketplace (themes and extensions)? [Y/n]'))".Trim() -notmatch '^(n|no)$' }
+    if ($wantMarket) {
+        $exe = Join-Path $dir 'spicetify.exe'
+        # Continue: under Stop, one line spicetify writes to stderr would end the setup halfway
+        function Spice { $ErrorActionPreference = 'Continue'; & $exe @args @flags 2>$null }
+        $userData = "$(Spice path userdata)".Trim()
+        if (-not $userData -or -not (Test-Path -LiteralPath $userData -PathType Container)) { $userData = Join-Path $env:APPDATA 'spicetify' }
+        $app = Join-Path $userData 'CustomApps\marketplace'
+        $theme = Join-Path $userData 'Themes\marketplace'
+        Say ('[*] Downloading Marketplace ' + $marketVer + '...') 'Cyan'
+        $mzip = Join-Path $tmp 'marketplace.zip'
+        Get-Checked ('https://github.com/spicetify/marketplace/releases/download/v' + $marketVer + '/marketplace.zip') $marketSha $mzip
+        $mx = Join-Path $tmp 'marketplace'
+        Expand-Archive -LiteralPath $mzip -DestinationPath $mx -Force
+        # The zip holds a marketplace-dist folder, whose contents are the custom app
+        $inner = Join-Path $mx 'marketplace-dist'
+        if (Test-Path -LiteralPath $inner) { $mx = $inner }
+        if (Test-Path -LiteralPath $app) { Remove-Item -LiteralPath $app -Recurse -Force }
+        Copy-Tree $mx $app
+        # The placeholder theme Marketplace switches between installed themes with
+        New-Item -ItemType Directory -Path $theme -Force | Out-Null
+        [IO.File]::WriteAllText((Join-Path $theme 'color.ini'), "[Marketplace]`n`n")
+        $null = Spice config custom_apps spicetify-marketplace- -q
+        $null = Spice config custom_apps marketplace
+        $null = Spice config inject_css 1 replace_colors 1
+        # A theme the user already picked is kept
+        $current = "$(Spice config current_theme)".Trim()
+        if (-not $current) { $null = Spice config current_theme marketplace }
+        Say ('[+] Marketplace ' + $marketVer + ' installed (SHA-256 verified) - it appears after [1] Apply Spicetify.') 'Green'
+        Write-History 'Install Spicetify' ('Marketplace v' + $marketVer)
+    }
+} catch {
+    Say ('[x] ' + $_.Exception.Message) 'Red'
+    exit 1
+} finally {
+    if (Test-Path -LiteralPath $tmp) { Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+}
+exit 0
 ::SWX_PS_END
 
 ::SWX_PS_BEGIN SPICEUPDATE
@@ -4420,10 +4781,24 @@ try {
         } else {
             # Discord keeps the previous app-* folder after an update; if that one was patched, the update removed Vencord
             $wasPatched = @($f.Apps | Select-Object -Skip 1 | Where-Object { Test-Path -LiteralPath (Join-Path $_.FullName 'resources\_app.asar') }).Count -gt 0
-            if ($wasPatched -and $hasVencord) { Row fix $label "$ver - update removed Vencord"; $toPatch += $f.Name }
+            $uninjected = Test-Path -LiteralPath (Join-Path $env:SWX_DATA ('vencord-uninjected-' + $f.Name))
+            if ($wasPatched -and $uninjected) { Row info $label "$ver - Vencord uninjected, left off" }
+            elseif ($wasPatched -and $hasVencord) { Row fix $label "$ver - update removed Vencord"; $toPatch += $f.Name }
             else { Row info $label "$ver - not patched" }
         }
     }
+    # A build the user uninjected is never patched again. If its newest folder still holds a broken patch
+    # (an Uninject that stopped halfway), finishing the Uninject is the fix, so Discord starts again.
+    $keep = @()
+    foreach ($n in $toPatch) {
+        if (-not (Test-Path -LiteralPath (Join-Path $env:SWX_DATA ('vencord-uninjected-' + $n)))) { $keep += $n; continue }
+        $res = Join-Path @($flavors | Where-Object { $_.Name -eq $n })[0].Apps[0].FullName 'resources'
+        $asar = Get-Item -LiteralPath (Join-Path $res 'app.asar') -ErrorAction SilentlyContinue
+        # Only a missing or stub app.asar is a broken patch; a full one (Discord replaced the patch) starts fine
+        $broken = -not $asar -or $asar.PSIsContainer -or $asar.Length -lt 64KB
+        if ($broken -and (Test-Path -LiteralPath (Join-Path $res '_app.asar'))) { $toUnpatch += $n }
+    }
+    $toPatch = $keep
     if ($toPatch.Count -gt 0) {
         if ($hasVencord -and -not (Test-Path -LiteralPath $patcher)) { Need 'build' }
         Need ('patch=' + ($toPatch -join ','))
@@ -4479,6 +4854,9 @@ try {
         $bver = [string]$cfg['Backup.version']
         if (Test-Path -LiteralPath (Join-Path $spDir 'Apps\xpui')) {
             Row ok 'Spicetify' 'applied'
+        } elseif (Test-Path -LiteralPath (Join-Path $env:SWX_DATA 'spicetify-restored')) {
+            # Spotify > Restore Spotify leaves this; the old backup entry stays and would look like an update
+            Row info 'Spicetify' 'removed by Restore Spotify - left off'
         } elseif ($bver -and -not $bver.StartsWith($spVer)) {
             Row fix 'Spicetify' ('Spotify ' + $spVer + ' update removed it'); Need 'spiceapply'
         } else {
@@ -4610,7 +4988,7 @@ function Start-DetachedUpgrade($app) {
         ('winget ' + (Get-UpgradeArgs $app)),
         'echo.',
         'ping -n 3 127.0.0.1 >nul',
-        ('start "" cmd /d /c ""' + $env:SWX_SELF + '""'),
+        ('start "" cmd /d /s /c ^""' + $env:SWX_SELF + '"^"'),
         '(goto) 2>nul & del "%~f0"'
     )
     [IO.File]::WriteAllText($script, ($lines -join "`r`n") + "`r`n")
@@ -4684,7 +5062,11 @@ function Get-WingetResult([int]$code) {
 
 function Get-WingetUpdates {
     try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
-    $raw = & winget.exe upgrade 2>&1
+    # The flags keep winget's first-run agreement prompt from waiting unseen in the captured output;
+    # Continue keeps one stderr line from stopping the whole updater
+    $ErrorActionPreference = 'Continue'
+    $raw = & winget.exe upgrade --accept-source-agreements --disable-interactivity 2>&1
+    $ErrorActionPreference = 'Stop'
     $lines = @($raw | ForEach-Object { "$_" })
     $dashIdx = -1
     for ($i = 0; $i -lt $lines.Count; $i++) {

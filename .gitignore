@@ -7,3 +7,7 @@
 
 # Built release files (tools/release.ps1)
 dist/
+
+# The release signing key lives in %USERPROFILE%\.swarlex - never in the repository
+release-key*.xml
+trusted-keys.txt

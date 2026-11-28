@@ -101,7 +101,7 @@ Swarlex is a plain-text script, so you can read every line before you run it. It
 official sources: Vencord and Spicetify from their GitHub repositories, Millennium from its GitHub releases
 (checked against the published SHA-256 and the publisher's code signature), Git and Node.js through `winget`,
 pnpm through `npm`, userplugins only from links you paste, and its own updates from this repository (checked
-against the release's SHA-256). It never asks for or reads your Discord, Spotify or Steam login.
+against the release's SHA-256 and the maintainer's signature). It never asks for or reads your Discord, Spotify or Steam login.
 </details>
 
 <details>
@@ -131,8 +131,8 @@ your Windows account cannot write to.
 <br>
 
 Swarlex checks for a new version each time it starts - silently, and not at all when you are offline.
-With **Auto-Update** on (the default) a new version is downloaded, verified against its SHA-256 and
-installed right away, and Swarlex reopens. Turn it off in *Settings > [9]* to be asked first instead.
+With **Auto-Update** on (the default) a new version is downloaded, verified against its SHA-256 and the
+maintainer's signature and installed right away, and Swarlex reopens. Turn it off in *Settings > [9]* to be asked first instead.
 The previous version is kept as `%APPDATA%\Swarlex Manager\Swarlex-Manager.previous.bat`.
 </details>
 
@@ -181,11 +181,17 @@ Run a single task without the menu - handy for shortcuts and scheduled tasks, e.
 |----------|--------------|
 | `patch` | Build Vencord and patch Discord |
 | `apply` | Apply Spicetify to Spotify |
+| `autopatch` | Put Vencord and Spicetify back, only if an app update removed them |
 | `millennium` | Install or update Millennium |
 | `repair` | Run Repair and fix everything it finds |
 | `backup` | Create a full backup on the Desktop |
-| `restore` | Restore the newest backup from the Desktop |
+| `restore` | Restore the newest backup from the Desktop (asks first) |
+| `status` | Print what is installed, patched and running as `key=value` lines |
 | `discord`, `spotify`, `steam`, `settings` | Open that menu directly |
+| `--version`, `--help` | Print the version or this list |
+
+Add `--silent` after a command (`Swarlex-Manager.bat patch --silent`) for no output and no questions; the
+exit code is `0` when it worked. *Settings > [A] Auto Re-Patch* runs `autopatch --silent` at sign-in.
 </details>
 
 <details>
