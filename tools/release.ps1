@@ -69,9 +69,10 @@ $paths = @('Swarlex-Manager.bat', 'tools', '.github', '.gitattributes')
 # Control characters, bidi marks, zero-width or lookalike letters in the code could hide or disguise lines
 # in the diff below. So only an allowlist passes: printable ASCII, tab, CR, LF, and the box, dot and spinner
 # characters the menus draw (U+203A, U+2500, U+2502, U+256D-2570, U+25CB, U+25CF, braille U+2800-28FF).
-$allowed = -join @((0x203A, 0x2500, 0x2502, 0x256D, 0x256E, 0x256F, 0x2570, 0x25CB, 0x25CF) | ForEach-Object { [string][char]$_ })
-$braille = [string][char]0x2800 + '-' + [string][char]0x28FF
-$hidden = '[^\t\r\n\x20-\x7E' + $allowed + $braille + ']'
+# (only the spinner frames themselves: blank braille U+2800 would look like a space)
+$allowed = -join @((0x203A, 0x2500, 0x2502, 0x256D, 0x256E, 0x256F, 0x2570, 0x25CB, 0x25CF,
+    0x2807, 0x280B, 0x280F, 0x2819, 0x2826, 0x2827, 0x2834, 0x2838, 0x2839, 0x283C) | ForEach-Object { [string][char]$_ })
+$hidden = '[^\t\r\n\x20-\x7E' + $allowed + ']'
 # git prints UTF-8: read it as such, or the box characters in the script turn into garbage in the diff
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
 $files = @(git -c core.quotepath=false ls-files -- $paths) + @(git -c core.quotepath=false ls-files --others --exclude-standard -- $paths)
@@ -85,7 +86,12 @@ foreach ($f in $files | Sort-Object -Unique) {
         if ($deleted -contains $f) { continue }
         throw "$f cannot be checked for hidden characters - nothing was changed."
     }
-    if ([regex]::IsMatch([IO.File]::ReadAllText($full), $hidden + '|\r(?!\n)')) { throw "$f contains control or bidi characters that can hide code in a diff - nothing was changed." }
+    # Strict UTF-8 without a byte-order mark: a UTF-16 file would be checked on decoded text while the
+    # diff shows its raw bytes
+    $raw = [IO.File]::ReadAllBytes($full)
+    if ($raw.Length -ge 2 -and (($raw[0] -eq 0xFF -and $raw[1] -eq 0xFE) -or ($raw[0] -eq 0xFE -and $raw[1] -eq 0xFF))) { throw "$f is not UTF-8 - nothing was changed." }
+    try { $content = (New-Object Text.UTF8Encoding $false, $true).GetString($raw) } catch { throw "$f is not valid UTF-8 - nothing was changed." }
+    if ([regex]::IsMatch($content, $hidden + '|\r(?!\n)')) { throw "$f contains control or bidi characters that can hide code in a diff - nothing was changed." }
 }
 function Show-Clean { process { Write-Host ([regex]::Replace("$_", $hidden, '?')) } }
 Write-Host "Changes since ${base} - all of these will be signed:" -ForegroundColor Cyan
@@ -165,7 +171,9 @@ if ($LASTEXITCODE -ne 0) { git checkout -q main; throw 'gh pr create failed' }
 # Back on main before merging. (With --repo, gh leaves local branches alone and pulls nothing; the check
 # below decides what comes down.)
 git checkout -q main
-& $gh pr merge $branch --repo $Repo --merge --delete-branch
+if ($LASTEXITCODE -ne 0) { throw "Could not switch back to main - the pull request for $branch is open; merge it on GitHub." }
+# --match-head-commit: merge only if the pull request still ends at the commit that was signed
+& $gh pr merge $branch --repo $Repo --merge --delete-branch --match-head-commit $released
 if ($LASTEXITCODE -ne 0) { throw 'gh pr merge failed (the pull request is open; merge it on GitHub)' }
 # Only the merge of this release comes down - anything else pushed to main meanwhile is left for you to read
 git @git fetch -q --no-tags origin main
@@ -188,8 +196,10 @@ if (Test-Path -LiteralPath $log) {
 $notesFile = Join-Path ([IO.Path]::GetTempPath()) "swarlexmanager-notes-$Version.md"
 $footer = "`n`n---`nDownload **Swarlex-Manager.bat** and double-click it. Installed copies update themselves (*Settings > [9] Auto-Update*)."
 [IO.File]::WriteAllText($notesFile, $body + $footer, (New-Object Text.UTF8Encoding $false))
-# The tag goes on the merge commit checked above, not on whatever main is by the time GitHub creates it
+# The tag goes on the merge commit checked above, not on whatever main is by the time GitHub creates it.
+# GitHub ignores the target when the tag already exists, so an existing one stops the release.
 $tagTarget = "$(git rev-parse HEAD)".Trim()
+if ("$(git ls-remote --tags origin "refs/tags/v$Version")".Trim()) { throw "Tag v$Version already exists on GitHub - not creating the release on it. (The code is merged; check that tag.)" }
 & $gh release create "v$Version" $file $sha $sig --repo $Repo --target $tagTarget --title "Swarlex Manager $Version" --notes-file $notesFile
 Remove-Item -LiteralPath $notesFile -ErrorAction SilentlyContinue
 if ($LASTEXITCODE -ne 0) { throw 'gh release create failed (the code was pushed, the release was not created)' }
