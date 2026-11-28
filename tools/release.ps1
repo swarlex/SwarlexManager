@@ -29,7 +29,7 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 # Windows PowerShell 5.1 passes an embedded " to git and gh unescaped, which splits the argument
-if ($Notes.Contains('"')) { throw 'Leave " out of -Notes - nothing was changed.' }
+if ($Notes.Contains('"') -or $Notes.EndsWith('\')) { throw 'Leave " out of -Notes and do not end it with \ - nothing was changed.' }
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
 $bat = Join-Path $root 'Swarlex-Manager.bat'
@@ -66,15 +66,25 @@ $baseOk = "$(git rev-parse --verify --quiet "$base^{commit}" 2>$null)"
 $ErrorActionPreference = 'Stop'
 if (-not $baseOk) { throw "The last release $base is not in this clone." }
 $paths = @('Swarlex-Manager.bat', 'tools', '.github', '.gitattributes')
-# Control characters (terminal escapes) or bidi marks in the code could hide lines in the diff below
-$hidden = '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\u202A-\u202E\u2066-\u2069]'
+# Control characters, bidi marks, zero-width or lookalike letters in the code could hide or disguise lines
+# in the diff below. So only an allowlist passes: printable ASCII, tab, CR, LF, and the box, dot and spinner
+# characters the menus draw (U+203A, U+2500, U+2502, U+256D-2570, U+25CB, U+25CF, braille U+2800-28FF).
+$allowed = -join @((0x203A, 0x2500, 0x2502, 0x256D, 0x256E, 0x256F, 0x2570, 0x25CB, 0x25CF) | ForEach-Object { [string][char]$_ })
+$braille = [string][char]0x2800 + '-' + [string][char]0x28FF
+$hidden = '[^\t\r\n\x20-\x7E' + $allowed + $braille + ']'
 # git prints UTF-8: read it as such, or the box characters in the script turn into garbage in the diff
 [Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
 $files = @(git -c core.quotepath=false ls-files -- $paths) + @(git -c core.quotepath=false ls-files --others --exclude-standard -- $paths)
+$deleted = @(git -c core.quotepath=false ls-files --deleted -- $paths)
 foreach ($f in $files | Sort-Object -Unique) {
     if ($f -match '\.(png|jpg|ico)$') { continue }
     $full = Join-Path $root $f
-    if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { continue }   # deleted: the diff shows it
+    if (-not (Test-Path -LiteralPath $full -PathType Leaf)) {
+        # Only a file deleted in the working tree may be skipped (the diff shows that); anything else that
+        # cannot be read as a file - a gitlink, a link, a name git and Windows disagree on - stops here
+        if ($deleted -contains $f) { continue }
+        throw "$f cannot be checked for hidden characters - nothing was changed."
+    }
     if ([regex]::IsMatch([IO.File]::ReadAllText($full), $hidden + '|\r(?!\n)')) { throw "$f contains control or bidi characters that can hide code in a diff - nothing was changed." }
 }
 function Show-Clean { process { Write-Host ([regex]::Replace("$_", $hidden, '?')) } }
@@ -152,9 +162,11 @@ git @git push -q -u origin $branch
 if ($LASTEXITCODE -ne 0) { throw "git push failed - the change is committed on branch $branch (git checkout main, then git reset --soft main to undo)" }
 & $gh pr create --repo $Repo --base main --head $branch --title "Release v$Version" --body $Notes
 if ($LASTEXITCODE -ne 0) { git checkout -q main; throw 'gh pr create failed' }
-& $gh pr merge $branch --repo $Repo --merge --delete-branch
-if ($LASTEXITCODE -ne 0) { git checkout -q main; throw 'gh pr merge failed (the pull request is open; merge it on GitHub)' }
+# Off the release branch first: merging the branch that is checked out makes gh pull main by itself,
+# which would bring in unread commits before the check below could stop them
 git checkout -q main
+& $gh pr merge $branch --repo $Repo --merge --delete-branch
+if ($LASTEXITCODE -ne 0) { throw 'gh pr merge failed (the pull request is open; merge it on GitHub)' }
 # Only the merge of this release comes down - anything else pushed to main meanwhile is left for you to read
 git @git fetch -q --no-tags origin main
 $p1 = "$(git rev-parse origin/main^1)".Trim()
@@ -176,7 +188,9 @@ if (Test-Path -LiteralPath $log) {
 $notesFile = Join-Path ([IO.Path]::GetTempPath()) "swarlexmanager-notes-$Version.md"
 $footer = "`n`n---`nDownload **Swarlex-Manager.bat** and double-click it. Installed copies update themselves (*Settings > [9] Auto-Update*)."
 [IO.File]::WriteAllText($notesFile, $body + $footer, (New-Object Text.UTF8Encoding $false))
-& $gh release create "v$Version" $file $sha $sig --repo $Repo --target main --title "Swarlex Manager $Version" --notes-file $notesFile
+# The tag goes on the merge commit checked above, not on whatever main is by the time GitHub creates it
+$tagTarget = "$(git rev-parse HEAD)".Trim()
+& $gh release create "v$Version" $file $sha $sig --repo $Repo --target $tagTarget --title "Swarlex Manager $Version" --notes-file $notesFile
 Remove-Item -LiteralPath $notesFile -ErrorAction SilentlyContinue
 if ($LASTEXITCODE -ne 0) { throw 'gh release create failed (the code was pushed, the release was not created)' }
 New-Item -ItemType Directory -Path $stateDir -Force | Out-Null

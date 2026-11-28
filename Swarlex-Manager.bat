@@ -4787,8 +4787,15 @@ try {
             else { Row info $label "$ver - not patched" }
         }
     }
-    # A build the user uninjected stays off, whatever state its folders are in
-    $toPatch = @($toPatch | Where-Object { -not (Test-Path -LiteralPath (Join-Path $env:SWX_DATA ('vencord-uninjected-' + $_))) })
+    # A build the user uninjected is never patched again. If its newest folder still holds a broken patch
+    # (an Uninject that stopped halfway), finishing the Uninject is the fix, so Discord starts again.
+    $keep = @()
+    foreach ($n in $toPatch) {
+        if (-not (Test-Path -LiteralPath (Join-Path $env:SWX_DATA ('vencord-uninjected-' + $n)))) { $keep += $n; continue }
+        $newest = @($flavors | Where-Object { $_.Name -eq $n })[0].Apps[0].FullName
+        if (Test-Path -LiteralPath (Join-Path $newest 'resources\_app.asar')) { $toUnpatch += $n }
+    }
+    $toPatch = $keep
     if ($toPatch.Count -gt 0) {
         if ($hasVencord -and -not (Test-Path -LiteralPath $patcher)) { Need 'build' }
         Need ('patch=' + ($toPatch -join ','))
