@@ -2,7 +2,7 @@
 
 All notable changes. Downloads: [Releases](https://github.com/swarlex/SwarlexManager/releases).
 
-## Unreleased
+## 1.3.0
 Updates are now signed, Vencord and Spicetify can come back by themselves after an app update, and the
 command line grew.
 
