@@ -48,6 +48,14 @@ if ((git rev-parse --abbrev-ref HEAD) -ne 'main') { throw 'Run this from the mai
 # --no-tags: a tag pushed by someone else must not move the starting point of the review below
 git fetch -q --no-tags origin
 if ((git rev-list --count HEAD..origin/main) -ne '0') { throw 'main is behind GitHub. Read what is new first (git diff HEAD origin/main), then git pull.' }
+# A tag that already exists would get the release attached to it (checked again right before the release)
+if ($Version) {
+    $ErrorActionPreference = 'Continue'
+    $early = "$(git ls-remote --tags origin "refs/tags/v$Version")".Trim(); $lsRc = $LASTEXITCODE
+    $ErrorActionPreference = 'Stop'
+    if ($lsRc -ne 0) { throw 'Could not list the tags on GitHub - nothing was changed.' }
+    if ($early) { throw "Tag v$Version already exists on GitHub - nothing was changed." }
+}
 # GitHub's merge of the release pull request must have exactly this and the release commit as parents
 $originBefore = "$(git rev-parse origin/main)".Trim()
 # Everything since the last release gets signed, including what was pulled from GitHub - look at it first.
@@ -68,7 +76,7 @@ if (-not $baseOk) { throw "The last release $base is not in this clone." }
 $paths = @('Swarlex-Manager.bat', 'tools', '.github', '.gitattributes')
 # Control characters, bidi marks, zero-width or lookalike letters in the code could hide or disguise lines
 # in the diff below. So only an allowlist passes: printable ASCII, tab, CR, LF, and the box, dot and spinner
-# characters the menus draw (U+203A, U+2500, U+2502, U+256D-2570, U+25CB, U+25CF, braille U+2800-28FF).
+# characters the menus draw (U+203A, U+2500, U+2502, U+256D-2570, U+25CB, U+25CF, and ten braille spinner frames).
 # (only the spinner frames themselves: blank braille U+2800 would look like a space)
 $allowed = -join @((0x203A, 0x2500, 0x2502, 0x256D, 0x256E, 0x256F, 0x2570, 0x25CB, 0x25CF,
     0x2807, 0x280B, 0x280F, 0x2819, 0x2826, 0x2827, 0x2834, 0x2838, 0x2839, 0x283C) | ForEach-Object { [string][char]$_ })
@@ -199,7 +207,9 @@ $footer = "`n`n---`nDownload **Swarlex-Manager.bat** and double-click it. Instal
 # The tag goes on the merge commit checked above, not on whatever main is by the time GitHub creates it.
 # GitHub ignores the target when the tag already exists, so an existing one stops the release.
 $tagTarget = "$(git rev-parse HEAD)".Trim()
-if ("$(git ls-remote --tags origin "refs/tags/v$Version")".Trim()) { throw "Tag v$Version already exists on GitHub - not creating the release on it. (The code is merged; check that tag.)" }
+$existing = "$(git ls-remote --tags origin "refs/tags/v$Version")".Trim()
+if ($LASTEXITCODE -ne 0) { throw 'Could not list the tags on GitHub - the release was not created. (The code is merged.)' }
+if ($existing) { throw "Tag v$Version already exists on GitHub - not creating the release on it. (The code is merged; check that tag.)" }
 & $gh release create "v$Version" $file $sha $sig --repo $Repo --target $tagTarget --title "Swarlex Manager $Version" --notes-file $notesFile
 Remove-Item -LiteralPath $notesFile -ErrorAction SilentlyContinue
 if ($LASTEXITCODE -ne 0) { throw 'gh release create failed (the code was pushed, the release was not created)' }
