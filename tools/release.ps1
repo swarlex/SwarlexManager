@@ -28,6 +28,8 @@ param(
     [switch]$ByClaude          # adds the Co-Authored-By trailer to the commit
 )
 $ErrorActionPreference = 'Stop'
+# Windows PowerShell 5.1 passes an embedded " to git and gh unescaped, which splits the argument
+if ($Notes.Contains('"')) { throw 'Leave " out of -Notes - nothing was changed.' }
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
 $bat = Join-Path $root 'Swarlex-Manager.bat'
@@ -66,10 +68,14 @@ if (-not $baseOk) { throw "The last release $base is not in this clone." }
 $paths = @('Swarlex-Manager.bat', 'tools', '.github', '.gitattributes')
 # Control characters (terminal escapes) or bidi marks in the code could hide lines in the diff below
 $hidden = '[\x00-\x08\x0B\x0C\x0E-\x1F\x7F\u202A-\u202E\u2066-\u2069]'
-$files = @(git ls-files -- $paths) + @(git ls-files --others --exclude-standard -- $paths)
+# git prints UTF-8: read it as such, or the box characters in the script turn into garbage in the diff
+[Console]::OutputEncoding = New-Object Text.UTF8Encoding $false
+$files = @(git -c core.quotepath=false ls-files -- $paths) + @(git -c core.quotepath=false ls-files --others --exclude-standard -- $paths)
 foreach ($f in $files | Sort-Object -Unique) {
     if ($f -match '\.(png|jpg|ico)$') { continue }
-    if ([regex]::IsMatch([IO.File]::ReadAllText((Join-Path $root $f)), $hidden + '|\r(?!\n)')) { throw "$f contains control or bidi characters that can hide code in a diff - nothing was changed." }
+    $full = Join-Path $root $f
+    if (-not (Test-Path -LiteralPath $full -PathType Leaf)) { continue }   # deleted: the diff shows it
+    if ([regex]::IsMatch([IO.File]::ReadAllText($full), $hidden + '|\r(?!\n)')) { throw "$f contains control or bidi characters that can hide code in a diff - nothing was changed." }
 }
 function Show-Clean { process { Write-Host ([regex]::Replace("$_", $hidden, '?')) } }
 Write-Host "Changes since ${base} - all of these will be signed:" -ForegroundColor Cyan
@@ -158,6 +164,7 @@ $p3 = "$(git rev-parse --verify --quiet origin/main^3 2>$null)"
 $sameTree = "$(git rev-parse 'origin/main^{tree}')".Trim() -eq "$(git rev-parse "$released^{tree}")".Trim()
 if ($p1 -ne $originBefore -or $p2 -ne $released -or $p3 -or -not $sameTree) { throw "main on GitHub has commits besides this release - not pulling them. Read git log $originBefore..origin/main, then pull. (The release was not created.)" }
 git merge -q --ff-only origin/main
+if ($LASTEXITCODE -ne 0) { throw 'Could not fast-forward main to the release merge (the release was not created).' }
 git branch -q -D $branch 2>$null
 
 # 4. GitHub release (the tag is created on the merged commit)
