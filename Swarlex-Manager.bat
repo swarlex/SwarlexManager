@@ -5109,14 +5109,21 @@ function Invoke-ElevatedRetry($apps) {
     function Quote([string]$s) { "'" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($s) + "'" }
     $exe = $null
     try {
-        $pkg = @(Get-AppxPackage -Name Microsoft.DesktopAppInstaller -ErrorAction Stop | Sort-Object Version -Descending)[0]
-        $safeRoot = (Join-Path $env:ProgramFiles 'WindowsApps') + '\'
-        $cand = Join-Path $pkg.InstallLocation 'winget.exe'
-        if ($pkg.InstallLocation.StartsWith($safeRoot, 'OrdinalIgnoreCase') -and (Test-Path -LiteralPath $cand -PathType Leaf)) { $exe = $cand }
+        # Microsoft's own App Installer only (its publisher id is part of the family name), newest version
+        $pkg = @(Get-AppxPackage -Name Microsoft.DesktopAppInstaller -ErrorAction Stop |
+            Where-Object { $_.PackageFamilyName -eq 'Microsoft.DesktopAppInstaller_8wekyb3d8bbwe' } |
+            Sort-Object { [version]$_.Version } -Descending)[0]
+        $cand = [IO.Path]::GetFullPath((Join-Path $pkg.InstallLocation 'winget.exe'))
+        if (Test-Path -LiteralPath $cand -PathType Leaf) { $exe = $cand }
     } catch { }
     if (-not $exe) { return $false }
     $result = Join-Path $env:TEMP ('swarlex-winget-admin-' + [guid]::NewGuid().ToString('N') + '.txt')
     $cmd = '$env:PSModulePath = $PSHOME + ''\Modules''' + "`n"
+    # Checked again in the elevated window itself: the lookup above ran in this non-elevated process, which
+    # user-level modules can influence. Program Files comes from Windows, not from an environment variable.
+    $cmd += '$exe = [IO.Path]::GetFullPath(' + (Quote $exe) + ')' + "`n"
+    $cmd += '$root = [IO.Path]::Combine([Environment]::GetFolderPath(''ProgramFiles''), ''WindowsApps'') + ''\''' + "`n"
+    $cmd += 'if (-not $exe.StartsWith($root, ''OrdinalIgnoreCase'') -or [IO.Path]::GetFileName([IO.Path]::GetDirectoryName($exe)) -notmatch ''^Microsoft\.DesktopAppInstaller_[^\\]+__8wekyb3d8bbwe$'' -or -not [IO.File]::Exists($exe)) { [Console]::WriteLine(''winget is not where Windows installs it - nothing was run.''); [Threading.Thread]::Sleep(5000); exit 1 }' + "`n"
     $cmd += '$ErrorActionPreference = ''Continue''; try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }' + "`n"
     $cmd += 'try { $w = [IO.StreamWriter]::new([IO.File]::Open(' + (Quote $result) + ', ''CreateNew'', ''Write'', ''None'')) } catch { [Console]::WriteLine(''Could not create the result file - nothing was updated.''); [Threading.Thread]::Sleep(5000); exit 1 }' + "`n"
     foreach ($a in $apps) {
@@ -5124,7 +5131,7 @@ function Invoke-ElevatedRetry($apps) {
         $argList = @((Get-UpgradeArgs $a) -split ' ' | Where-Object { $_ } | ForEach-Object { Quote $_ }) -join ' '
         $cmd += '[Console]::WriteLine(); [Console]::WriteLine(' + (Quote ('Updating ' + $a.Id + '...')) + ')' + "`n"
         # (cleared first, so an app whose winget did not start never records the previous app's code)
-        $cmd += '$global:LASTEXITCODE = $null; & ' + (Quote $exe) + ' ' + $argList + "`n"
+        $cmd += '$global:LASTEXITCODE = $null; & $exe ' + $argList + "`n"
         $cmd += '$w.WriteLine(' + (Quote ($a.Id + '=')) + ' + $LASTEXITCODE); $w.Flush()' + "`n"
     }
     $cmd += '$w.Close(); [Console]::WriteLine(); [Console]::WriteLine(''Done - this window closes by itself.''); [Threading.Thread]::Sleep(3000)' + "`n"
