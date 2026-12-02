@@ -5000,27 +5000,29 @@ function Test-HostsSwarlex([string]$appId) {
     return [bool](Get-Process -Name WindowsTerminal, OpenConsole -ErrorAction SilentlyContinue)
 }
 
-function Start-DetachedUpgrade($app) {
-    # The name goes into a .cmd file: characters cmd treats as commands are left out
-    $safeName = $app.Name -replace '[&|<>^%!"()]', ''
+function Start-DetachedUpgrade($apps) {
+    # Names go into a .cmd file: characters cmd treats as commands are left out
+    $safeNames = (@($apps) | ForEach-Object { $_.Name -replace '[&|<>^%!"()]', '' }) -join ', '
     # A classic console window (conhost) is not part of Windows Terminal, so it survives the update;
     # when winget is done it reopens Swarlex, which lands in the freshly updated Terminal again.
     $script = Join-Path $env:TEMP 'swarlex-selfupdate.cmd'
     $lines = @(
         '@echo off',
         'chcp 65001 >nul',
-        ('title Swarlex - updating ' + $safeName),
+        ('title Swarlex - updating ' + $safeNames),
         'echo.',
-        ('echo   Updating ' + $safeName + ' - Swarlex reopens when it is done.'),
-        'echo.',
-        ('winget ' + (Get-UpgradeArgs $app)),
-        'echo.',
+        ('echo   Updating ' + $safeNames + ' - Swarlex reopens when it is done.'),
+        'echo.'
+    )
+    # Every app that hosts this window (Terminal and Terminal Preview can both be selected)
+    foreach ($a in @($apps)) { $lines += ('winget ' + (Get-UpgradeArgs $a)); $lines += 'echo.' }
+    $lines += @(
         'ping -n 3 127.0.0.1 >nul',
         ('start "" cmd /d /s /c ^""' + $env:SWX_SELF + '"^"'),
         '(goto) 2>nul & del "%~f0"'
     )
     [IO.File]::WriteAllText($script, ($lines -join "`r`n") + "`r`n")
-    Write-Log 'INFO' ('Updating ' + $app.Name + ' in a separate window - Swarlex reopens afterwards')
+    Write-Log 'INFO' ('Updating ' + $safeNames + ' in a separate window - Swarlex reopens afterwards')
     Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\conhost.exe') -ArgumentList ('cmd.exe /d /c "' + $script + '"')
 }
 
@@ -5104,7 +5106,8 @@ function Get-WingetResult([int]$code) {
 # - modules load only from PowerShell's own folder, and the script uses .NET calls, not cmdlets;
 # - every value is a single-quoted literal escaped for all of PowerShell's quote characters;
 # - the result file is created new (CreateNew fails on anything planted at that name, links included).
-# Returns id -> winget exit code; $null when the prompt was declined; $false when winget was not found.
+# Returns id -> winget exit code; $null when the prompt was declined; $false when winget was not found;
+# 'too-many' when the command would not fit on a Windows command line.
 function Invoke-ElevatedRetry($apps) {
     function Quote([string]$s) { "'" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($s) + "'" }
     $exe = $null
@@ -5136,6 +5139,8 @@ function Invoke-ElevatedRetry($apps) {
     }
     $cmd += '$w.Close(); [Console]::WriteLine(); [Console]::WriteLine(''Done - this window closes by itself.''); [Threading.Thread]::Sleep(3000)' + "`n"
     $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
+    # A Windows command line holds at most 32767 characters (about 20 apps here)
+    if ($enc.Length -gt 32000) { return 'too-many' }
     try {
         Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -Wait -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $enc) -ErrorAction Stop
     } catch {
@@ -5400,7 +5405,7 @@ while ($true) {
     $script:SourceWarned = $false
     # Whatever hosts this window closes it when updated: it is handed to a separate window at the very
     # end, after the other apps, the administrator retry and the summary
-    $hostApp = @($toUpgrade | Where-Object { Test-HostsSwarlex $_.Id })[0]
+    $hostApps = @($toUpgrade | Where-Object { Test-HostsSwarlex $_.Id })
     $toUpgrade = @($toUpgrade | Where-Object { -not (Test-HostsSwarlex $_.Id) })
 
     foreach ($targetApp in $toUpgrade) {
@@ -5477,6 +5482,8 @@ while ($true) {
                 Write-Fit '  [x] The administrator prompt was declined - nothing was changed.' 'Red'
             } elseif ($codes -is [bool]) {
                 Write-Fit '  [x] winget was not found in App Installer''s own folder - nothing was run as administrator.' 'Red'
+            } elseif ($codes -is [string]) {
+                Write-Fit '  [x] Too many apps for one administrator window - select fewer (about 20) and try again.' 'Red'
             } else {
                 foreach ($app in $needAdmin) {
                     if (-not $codes.ContainsKey($app.Id)) {
@@ -5499,6 +5506,7 @@ while ($true) {
                         else { $doneApps += $app }
                     } elseif ($r2.Skip) {
                         Write-Fit ('  [-] ' + $app.Name + ' skipped: ' + $r2.Note) 'Yellow'
+                        Write-Log 'WARN' ('winget skipped ' + $app.Name + ' [' + $app.Id + '] as administrator: ' + $r2.Note + ' [' + $r2.Code + ']')
                         Write-History 'Winget Upgrade' ($app.Name + ' [' + $app.Id + '] skipped - ' + $r2.Note)
                         $skippedUpdates += $app.Name
                     } else {
@@ -5557,15 +5565,16 @@ while ($true) {
         Write-Host ''
         Write-Host ($ind + '  [!] Tip: Spotify was updated. Re-apply it from Spotify > [1] Apply Spicetify.') -ForegroundColor Cyan
     }
-    if ($hostApp) {
+    if ($hostApps.Count -gt 0) {
+        $hostNames = ($hostApps | ForEach-Object { $_.Name }) -join ', '
         Write-Host ''
-        Write-Fit ('  [!] Swarlex runs inside ' + $hostApp.Name + ', which has to close for its update.') 'Yellow'
+        Write-Fit ('  [!] Swarlex runs inside ' + $hostNames + ', which has to close for its update.') 'Yellow'
         Write-Fit '  [*] It continues in a separate window, this one closes, and Swarlex reopens by itself when the update is done.' 'Cyan'
         Write-Host ''
         Write-Host ($ind + '  Press Enter to start it...') -ForegroundColor DarkGray
         [Console]::ReadLine() | Out-Null
-        Write-History 'Winget Upgrade' ($hostApp.Name + ' [' + $hostApp.Id + '] - handed to a separate window')
-        Start-DetachedUpgrade $hostApp
+        foreach ($h in $hostApps) { Write-History 'Winget Upgrade' ($h.Name + ' [' + $h.Id + '] - handed to a separate window') }
+        Start-DetachedUpgrade $hostApps
         Start-Sleep -Seconds 3
         # 42 tells the batch side to close this window - the updater window reopens Swarlex,
         # so staying open would leave two copies running
