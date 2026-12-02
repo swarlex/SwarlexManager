@@ -2677,12 +2677,13 @@ $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
 
-# Left edge of the 64-column card, centred in the window as it is now (the batch side measured it when
-# the menu was drawn; the window may have been resized since)
+# Left edge of the 64-column card, centred in the window as it is now. Only App Updater, which redraws its
+# whole screen, uses it; every other block keeps the batch side's SWX_PAD so it lines up with the menu
+# lines the batch side printed on the same screen.
 function Get-Indent {
     try { return [Math]::Max(2, [int][Math]::Floor(([Console]::WindowWidth - 64) / 2)) } catch { return [int]$env:SWX_PAD }
 }
-$pad = ' ' * ((Get-Indent) + 2)
+$pad = ' ' * ([int]$env:SWX_PAD + 2)
 
 # Splits text into lines of at most $max characters, at spaces where it can, so nothing runs past the card
 function Split-Fit([string]$text, [int]$max) {
@@ -2821,7 +2822,8 @@ function Write-ToolLine([string]$l) {
         foreach ($p in @($parts | Select-Object -Skip 1)) { Write-Host ($pad + '  ' + (' ' * 8) + $p) -ForegroundColor Gray }
         if ($color -eq 'Red') { Write-Log 'ERROR' ('tool: ' + $m.Groups[2].Value) }
     } else {
-        $parts = Split-Fit $l 60
+        # 58: wrapped lines sit two columns further in and must still end inside the card
+        $parts = Split-Fit $l 58
         Write-Host ($pad + '  ' + $parts[0]) -ForegroundColor DarkGray
         foreach ($p in @($parts | Select-Object -Skip 1)) { Write-Host ($pad + '    ' + $p) -ForegroundColor DarkGray }
     }
@@ -5066,7 +5068,7 @@ function Get-WingetResult([int]$code) {
         '0x8A150109' = @($true, 'restart Windows to finish', 'restart')
         '0x8A15010B' = @($true, 'Windows restarts to finish', 'restart')
         '0x8A15010E' = @($true, 'a newer version is already installed')
-        '0x8A150014' = @($false, 'winget no longer finds this app', 'skip')
+        '0x8A150014' = @($false, 'winget no longer finds this app')
         '0x8A15002B' = @($false, 'winget has no update for this install - the app updates itself', 'skip')
         '0x8A150049' = @($false, 'its installer failed - this usually needs administrator rights', 'admin')
         '0x80073D28' = @($false, 'it needs administrator rights', 'admin')
@@ -5121,7 +5123,8 @@ function Invoke-ElevatedRetry($apps) {
         if ($a.Id -notmatch '^[\w][\w.+-]*$') { continue }
         $argList = @((Get-UpgradeArgs $a) -split ' ' | Where-Object { $_ } | ForEach-Object { Quote $_ }) -join ' '
         $cmd += '[Console]::WriteLine(); [Console]::WriteLine(' + (Quote ('Updating ' + $a.Id + '...')) + ')' + "`n"
-        $cmd += '& ' + (Quote $exe) + ' ' + $argList + "`n"
+        # (cleared first, so an app whose winget did not start never records the previous app's code)
+        $cmd += '$global:LASTEXITCODE = $null; & ' + (Quote $exe) + ' ' + $argList + "`n"
         $cmd += '$w.WriteLine(' + (Quote ($a.Id + '=')) + ' + $LASTEXITCODE); $w.Flush()' + "`n"
     }
     $cmd += '$w.Close(); [Console]::WriteLine(); [Console]::WriteLine(''Done - this window closes by itself.''); [Threading.Thread]::Sleep(3000)' + "`n"
@@ -5387,24 +5390,15 @@ while ($true) {
     $skippedUpdates = @()
     $needAdmin = @()
     $doneApps = @()
-    # Whatever hosts this window is updated last, after everything else is done
-    $toUpgrade = @(@($toUpgrade | Where-Object { -not (Test-HostsSwarlex $_.Id) }) + @($toUpgrade | Where-Object { Test-HostsSwarlex $_.Id }))
+    $script:SourceWarned = $false
+    # Whatever hosts this window closes it when updated: it is handed to a separate window at the very
+    # end, after the other apps, the administrator retry and the summary
+    $hostApp = @($toUpgrade | Where-Object { Test-HostsSwarlex $_.Id })[0]
+    $toUpgrade = @($toUpgrade | Where-Object { -not (Test-HostsSwarlex $_.Id) })
 
     foreach ($targetApp in $toUpgrade) {
         Write-Fit ('  ' + $chev + ' Upgrading ' + $targetApp.Name + ' [' + $targetApp.Id + ']...') 'Cyan'
 
-        if (Test-HostsSwarlex $targetApp.Id) {
-            Write-Host ($ind + '    [!] Swarlex runs inside ' + $targetApp.Name + ', which has to close for this update.') -ForegroundColor Yellow
-            Write-Host ($ind + '    [*] The update continues in a separate window, this one closes now and') -ForegroundColor Cyan
-            Write-Host ($ind + '        Swarlex reopens by itself when the update is done.') -ForegroundColor Cyan
-            Write-History 'Winget Upgrade' ($targetApp.Name + ' [' + $targetApp.Id + '] - handed to a separate window')
-            Start-DetachedUpgrade $targetApp
-            Start-Sleep -Seconds 3
-            # 42 tells the batch side to close this window - the updater window reopens Swarlex,
-            # so staying open would leave two copies running
-            exit 42
-        }
-        
         # Update Guard turns Spotify's Update folder into a locked file, which also stops Spotify's own
         # installer: it exits as if it had worked and nothing changes
         if ($targetApp.Id -eq 'Spotify.Spotify' -and (Test-Path -LiteralPath (Join-Path $env:LOCALAPPDATA 'Spotify\Update') -PathType Leaf)) {
@@ -5483,11 +5477,23 @@ while ($true) {
                         continue
                     }
                     $r2 = Get-WingetResult $codes[$app.Id]
+                    if ($r2.Ok -or $r2.Skip) {
+                        # Only this app's entry leaves the failed list (two apps can share a name)
+                        $failList = New-Object Collections.ArrayList (, @($failedUpdates))
+                        $failList.Remove($app.Name)
+                        $failedUpdates = @($failList)
+                    }
                     if ($r2.Ok) {
-                        Write-Fit ('  [+] ' + $app.Name + ' - winget finished as administrator') 'Green'
-                        $failedUpdates = @($failedUpdates | Where-Object { $_ -ne $app.Name })
+                        $msg = '  [+] ' + $app.Name + ' - winget finished as administrator'
+                        if ($r2.Note) { $msg += ' (' + $r2.Note + ')' }
+                        Write-Fit $msg 'Green'
                         $successfulUpdates += $app.Name
-                        if (-not $r2.Restart) { $doneApps += $app }
+                        if ($r2.Restart) { Write-History 'Winget Upgrade' ($app.Name + ' [' + $app.Id + '] ' + $app.Available + ' - restart to finish (as administrator)') }
+                        else { $doneApps += $app }
+                    } elseif ($r2.Skip) {
+                        Write-Fit ('  [-] ' + $app.Name + ' skipped: ' + $r2.Note) 'Yellow'
+                        Write-History 'Winget Upgrade' ($app.Name + ' [' + $app.Id + '] skipped - ' + $r2.Note)
+                        $skippedUpdates += $app.Name
                     } else {
                         Write-Fit ('  [x] ' + $app.Name + ' failed again as administrator: ' + $r2.Note) 'Red'
                         Write-Log 'ERROR' ('winget could not upgrade ' + $app.Name + ' [' + $app.Id + '] as administrator: ' + $r2.Note + ' [' + $r2.Code + ']')
@@ -5543,6 +5549,20 @@ while ($true) {
     if ($toUpgrade | Where-Object { $_.Id -eq 'Spotify.Spotify' -and $successfulUpdates -contains $_.Name }) {
         Write-Host ''
         Write-Host ($ind + '  [!] Tip: Spotify was updated. Re-apply it from Spotify > [1] Apply Spicetify.') -ForegroundColor Cyan
+    }
+    if ($hostApp) {
+        Write-Host ''
+        Write-Fit ('  [!] Swarlex runs inside ' + $hostApp.Name + ', which has to close for its update.') 'Yellow'
+        Write-Fit '  [*] It continues in a separate window, this one closes, and Swarlex reopens by itself when the update is done.' 'Cyan'
+        Write-Host ''
+        Write-Host ($ind + '  Press Enter to start it...') -ForegroundColor DarkGray
+        [Console]::ReadLine() | Out-Null
+        Write-History 'Winget Upgrade' ($hostApp.Name + ' [' + $hostApp.Id + '] - handed to a separate window')
+        Start-DetachedUpgrade $hostApp
+        Start-Sleep -Seconds 3
+        # 42 tells the batch side to close this window - the updater window reopens Swarlex,
+        # so staying open would leave two copies running
+        exit 42
     }
     Write-Host ''
     Write-Host ($ind + '  Press Enter to continue...') -ForegroundColor DarkGray
