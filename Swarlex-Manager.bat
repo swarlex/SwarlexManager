@@ -5052,7 +5052,7 @@ function Get-AppProcesses([string]$appName, [string]$appId) {
 # waiting on a window nobody sees
 function Get-UpgradeArgs($app) {
     $a = 'upgrade --id ' + $app.Id + ' -e'
-    if ($app.Source -match '^[\w.-]+$') { $a += ' --source ' + $app.Source }
+    if ($app.Source -match '^[\w][\w.-]*$') { $a += ' --source ' + $app.Source }
     return $a + ' --silent --accept-package-agreements --accept-source-agreements --disable-interactivity'
 }
 
@@ -5093,21 +5093,38 @@ function Get-WingetResult([int]$code) {
     return @{ Ok = $false; Note = 'winget exit code ' + $hex; Code = $hex }
 }
 
-# Runs winget again for these apps in one elevated window (one Windows prompt for all of them). The
-# commands go in as -EncodedCommand rather than a script file a non-admin process could swap before the
-# prompt; ids and sources were checked against ^[\w][\w.+-]*$ when winget listed them, so they are plain
-# words in that command. Returns id -> winget exit code, or $null when the prompt was declined.
+# Runs winget again for these apps in one elevated window (one Windows prompt for all of them).
+# What runs elevated must not be steerable by a non-admin process of the same user, so:
+# - the commands go in as -EncodedCommand, not a script file that could be swapped before the prompt;
+# - winget.exe is the one in App Installer's own folder under Program Files\WindowsApps (admin-only), by
+#   full path - not whatever PATH finds first (WindowsApps in the profile and other PATH folders are
+#   user-writable);
+# - modules load only from PowerShell's own folder, and the script uses .NET calls, not cmdlets;
+# - every value is a single-quoted literal escaped for all of PowerShell's quote characters;
+# - the result file is created new (CreateNew fails on anything planted at that name, links included).
+# Returns id -> winget exit code; $null when the prompt was declined; $false when winget was not found.
 function Invoke-ElevatedRetry($apps) {
+    function Quote([string]$s) { "'" + [Management.Automation.Language.CodeGeneration]::EscapeSingleQuotedStringContent($s) + "'" }
+    $exe = $null
+    try {
+        $pkg = @(Get-AppxPackage -Name Microsoft.DesktopAppInstaller -ErrorAction Stop | Sort-Object Version -Descending)[0]
+        $safeRoot = (Join-Path $env:ProgramFiles 'WindowsApps') + '\'
+        $cand = Join-Path $pkg.InstallLocation 'winget.exe'
+        if ($pkg.InstallLocation.StartsWith($safeRoot, 'OrdinalIgnoreCase') -and (Test-Path -LiteralPath $cand -PathType Leaf)) { $exe = $cand }
+    } catch { }
+    if (-not $exe) { return $false }
     $result = Join-Path $env:TEMP ('swarlex-winget-admin-' + [guid]::NewGuid().ToString('N') + '.txt')
-    $q = "'" + $result.Replace("'", "''") + "'"
-    $cmd = '$ErrorActionPreference = ''Continue''; try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }' + "`n"
+    $cmd = '$env:PSModulePath = $PSHOME + ''\Modules''' + "`n"
+    $cmd += '$ErrorActionPreference = ''Continue''; try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }' + "`n"
+    $cmd += 'try { $w = [IO.StreamWriter]::new([IO.File]::Open(' + (Quote $result) + ', ''CreateNew'', ''Write'', ''None'')) } catch { [Console]::WriteLine(''Could not create the result file - nothing was updated.''); [Threading.Thread]::Sleep(5000); exit 1 }' + "`n"
     foreach ($a in $apps) {
         if ($a.Id -notmatch '^[\w][\w.+-]*$') { continue }
-        $cmd += "Write-Host ''; Write-Host 'Updating $($a.Id)...' -ForegroundColor Cyan`n"
-        $cmd += "& winget.exe $(Get-UpgradeArgs $a)`n"
-        $cmd += "Add-Content -LiteralPath $q -Value ('$($a.Id)=' + `$LASTEXITCODE)`n"
+        $argList = @((Get-UpgradeArgs $a) -split ' ' | Where-Object { $_ } | ForEach-Object { Quote $_ }) -join ' '
+        $cmd += '[Console]::WriteLine(); [Console]::WriteLine(' + (Quote ('Updating ' + $a.Id + '...')) + ')' + "`n"
+        $cmd += '& ' + (Quote $exe) + ' ' + $argList + "`n"
+        $cmd += '$w.WriteLine(' + (Quote ($a.Id + '=')) + ' + $LASTEXITCODE); $w.Flush()' + "`n"
     }
-    $cmd += "Write-Host ''; Write-Host 'Done - this window closes by itself.' -ForegroundColor Green; Start-Sleep -Seconds 3`n"
+    $cmd += '$w.Close(); [Console]::WriteLine(); [Console]::WriteLine(''Done - this window closes by itself.''); [Threading.Thread]::Sleep(3000)' + "`n"
     $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
     try {
         Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -Wait -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $enc) -ErrorAction Stop
@@ -5457,6 +5474,8 @@ while ($true) {
             $codes = Invoke-ElevatedRetry $needAdmin
             if ($null -eq $codes) {
                 Write-Fit '  [x] The administrator prompt was declined - nothing was changed.' 'Red'
+            } elseif ($codes -is [bool]) {
+                Write-Fit '  [x] winget was not found in App Installer''s own folder - nothing was run as administrator.' 'Red'
             } else {
                 foreach ($app in $needAdmin) {
                     if (-not $codes.ContainsKey($app.Id)) {
