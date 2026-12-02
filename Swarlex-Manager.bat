@@ -5126,7 +5126,10 @@ function Invoke-ElevatedRetry($apps) {
     # user-level modules can influence. Program Files comes from Windows, not from an environment variable.
     $cmd += '$exe = [IO.Path]::GetFullPath(' + (Quote $exe) + ')' + "`n"
     $cmd += '$root = [IO.Path]::Combine([Environment]::GetFolderPath(''ProgramFiles''), ''WindowsApps'') + ''\''' + "`n"
-    $cmd += 'if (-not $exe.StartsWith($root, ''OrdinalIgnoreCase'') -or [IO.Path]::GetFileName([IO.Path]::GetDirectoryName($exe)) -notmatch ''^Microsoft\.DesktopAppInstaller_[^\\]+__8wekyb3d8bbwe$'' -or -not [IO.File]::Exists($exe)) { [Console]::WriteLine(''winget is not where Windows installs it - nothing was run.''); [Threading.Thread]::Sleep(5000); exit 1 }' + "`n"
+    # The package folder must sit directly in WindowsApps (another package could nest a folder with that
+    # name inside its own) and the file must be winget.exe itself
+    $cmd += '$pkgDir = [IO.Path]::GetDirectoryName($exe)' + "`n"
+    $cmd += 'if (-not $exe.StartsWith($root, ''OrdinalIgnoreCase'') -or ([IO.Path]::GetDirectoryName($pkgDir) + ''\'') -ne $root -or [IO.Path]::GetFileName($pkgDir) -notmatch ''^Microsoft\.DesktopAppInstaller_[^\\]+__8wekyb3d8bbwe$'' -or [IO.Path]::GetFileName($exe) -ne ''winget.exe'' -or -not [IO.File]::Exists($exe)) { [Console]::WriteLine(''winget is not where Windows installs it - nothing was run.''); [Threading.Thread]::Sleep(5000); exit 1 }' + "`n"
     $cmd += '$ErrorActionPreference = ''Continue''; try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }' + "`n"
     $cmd += 'try { $w = [IO.StreamWriter]::new([IO.File]::Open(' + (Quote $result) + ', ''CreateNew'', ''Write'', ''None'')) } catch { [Console]::WriteLine(''Could not create the result file - nothing was updated.''); [Threading.Thread]::Sleep(5000); exit 1 }' + "`n"
     foreach ($a in $apps) {
