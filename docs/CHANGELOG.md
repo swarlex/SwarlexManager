@@ -2,6 +2,23 @@
 
 All notable changes. Downloads: [Releases](https://github.com/swarlex/SwarlexManager/releases).
 
+## Unreleased
+*App Updater* handles installers that need administrator rights, and every screen stays centred.
+
+### Added
+- *App Updater* offers to try again as administrator (one Windows prompt for all of them) when an
+  installer failed for lack of rights - MSI installers such as GitHub CLI or Python Launcher, and apps
+  installed for all users.
+
+### Fixed
+- *App Updater* counted apps that winget cannot update ("no applicable update", they update themselves)
+  as failures; they are now listed as skipped.
+- winget's "Failed in attempting to update the source" note was shown before every app; it is shown once.
+- Long installer output and summaries were cut off with `~` past the window edge; they now wrap inside
+  the card.
+- Menus were not centred in windows wider than about 155 columns, and App Updater kept the position of
+  the window size it started with.
+
 ## 1.3.0
 Updates are now signed, Vencord and Spicetify can come back by themselves after an app update, and the
 command line grew.

@@ -223,7 +223,6 @@ for /f "tokens=2 delims=:" %%A in ('mode con ^<nul 2^>nul ^| findstr /i "Columns
 set "CARD_WIDTH=64"
 set /a "PAD=(COLS - CARD_WIDTH) / 2"
 if !PAD! lss 2 set "PAD=2"
-if !PAD! gtr 45 set "PAD=45"
 set "INDENT="
 for /l %%i in (1,1,!PAD!) do set "INDENT=!INDENT! "
 set "PROMPT_INDENT=!C_RESET!!INDENT!  "
@@ -2677,7 +2676,27 @@ exit /b 0
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-$pad = ' ' * ([int]$env:SWX_PAD + 2)
+
+# Left edge of the 64-column card, centred in the window as it is now (the batch side measured it when
+# the menu was drawn; the window may have been resized since)
+function Get-Indent {
+    try { return [Math]::Max(2, [int][Math]::Floor(([Console]::WindowWidth - 64) / 2)) } catch { return [int]$env:SWX_PAD }
+}
+$pad = ' ' * ((Get-Indent) + 2)
+
+# Splits text into lines of at most $max characters, at spaces where it can, so nothing runs past the card
+function Split-Fit([string]$text, [int]$max) {
+    $out = @()
+    $text = $text.Trim()
+    while ($text.Length -gt $max) {
+        $cut = $text.LastIndexOf(' ', $max)
+        if ($cut -lt [int]($max / 2)) { $cut = $max }
+        $out += $text.Substring(0, $cut).TrimEnd()
+        $text = $text.Substring($cut).TrimStart()
+    }
+    if ($text) { $out += $text }
+    return ,$out
+}
 
 # Appends to swarlex.log in the same format as the batch :DLOG; logging must never break an action
 function Write-Log([string]$level, [string]$msg) {
@@ -2784,20 +2803,27 @@ function Write-ToolLine([string]$l) {
     if (-not $l.Trim()) { return }
     # winget's licence boilerplate, repeated on every install
     if ($l -match 'licensed to you by its owner|not responsible for, nor does it grant any licenses|^\s*Microsoft is not responsible') { return }
-    # Web addresses shrink to their file name and nothing wraps back to the left edge of the window
+    # winget repeats this before every app when its catalogue cannot be refreshed - once is enough
+    if ($l -match 'Failed in attempting to update the source') {
+        if ($script:SourceWarned) { return }
+        $script:SourceWarned = $true
+    }
+    # Web addresses shrink to their file name
     $l = [regex]::Replace($l, 'https?://\S+', { param($m) @($m.Value -split '[/?#]' | Where-Object { $_ })[-1] })
-    $max = 70
-    try { $max = [Math]::Max(50, [Console]::WindowWidth - $pad.Length - 3) } catch { }
-    if ($l.Trim().Length -gt $max) { $l = $l.Trim().Substring(0, $max - 1) + '~' }
+    # Long lines wrap inside the card (64 columns from the indent) instead of being cut off
     $m = [regex]::Match($l, '^\s*(success|info|warn|warning|error|fatal)\s+(.*)$', 'IgnoreCase')
     if ($m.Success) {
         $tag = $m.Groups[1].Value.ToLower()
         $color = @{ success = 'Green'; info = 'Cyan'; warn = 'Yellow'; warning = 'Yellow'; error = 'Red'; fatal = 'Red' }[$tag]
+        $parts = Split-Fit $m.Groups[2].Value 52
         Write-Host ($pad + '  ' + $tag.PadRight(8)) -ForegroundColor $color -NoNewline
-        Write-Host $m.Groups[2].Value -ForegroundColor Gray
+        Write-Host $parts[0] -ForegroundColor Gray
+        foreach ($p in @($parts | Select-Object -Skip 1)) { Write-Host ($pad + '  ' + (' ' * 8) + $p) -ForegroundColor Gray }
         if ($color -eq 'Red') { Write-Log 'ERROR' ('tool: ' + $m.Groups[2].Value) }
     } else {
-        Write-Host ($pad + '  ' + $l.Trim()) -ForegroundColor DarkGray
+        $parts = Split-Fit $l 60
+        Write-Host ($pad + '  ' + $parts[0]) -ForegroundColor DarkGray
+        foreach ($p in @($parts | Select-Object -Skip 1)) { Write-Host ($pad + '    ' + $p) -ForegroundColor DarkGray }
     }
 }
 # A terminal redraws progress bars and spinners in place; in a captured file every redraw is its own
@@ -4935,7 +4961,7 @@ if ($script:fixable -eq 0 -and $script:manual -eq 0) {
 exit ([Math]::Min($script:fixable, 98))
 ::SWX_PS_END
 ::SWX_PS_BEGIN WINGET_UPDATER
-$ind = ' ' * [int]$env:SWX_PAD
+$ind = ' ' * (Get-Indent)
 $line = ([string][char]0x2500) * 64
 $bar = ([string][char]0x2500) * 62
 $chev = [char]0x203A
@@ -4996,15 +5022,14 @@ function Start-DetachedUpgrade($app) {
     Start-Process -FilePath (Join-Path $env:SystemRoot 'System32\conhost.exe') -ArgumentList ('cmd.exe /d /c "' + $script + '"')
 }
 
-# Keeps a line from wrapping back to the left edge of the window: web addresses shrink to their file
-# name, and whatever is still wider than the window is cut with "~". Arg 2 = columns used before the text.
-function Format-Fit([string]$text, [int]$lead) {
-    # Room left on this line of the window (cut only what would really wrap), at least the card width
-    $max = 58
-    try { $max = [Math]::Max(58, [Console]::WindowWidth - $ind.Length - $lead - 1) } catch { }
-    $text = [regex]::Replace($text, 'https?://\S+', { param($m) @($m.Value -split '[/?#]' | Where-Object { $_ })[-1] })
-    if ($text.Length -gt $max) { $text = $text.Substring(0, $max - 1) + '~' }
-    return $text
+# Writes a line inside the card: the text after its leading spaces wraps at the card's right edge, and
+# the wrapped part lines up under the text (two columns further in). Web addresses shrink to their file name.
+function Write-Fit([string]$text, [string]$color) {
+    $lead = $text.Length - $text.TrimStart().Length
+    $text = [regex]::Replace($text.Trim(), 'https?://\S+', { param($m) @($m.Value -split '[/?#]' | Where-Object { $_ })[-1] })
+    $parts = Split-Fit $text (64 - $lead - 2)
+    Write-Host ($ind + (' ' * $lead) + $parts[0]) -ForegroundColor $color
+    foreach ($p in @($parts | Select-Object -Skip 1)) { Write-Host ($ind + (' ' * ($lead + 2)) + $p) -ForegroundColor $color }
 }
 
 function Get-AppProcesses([string]$appName, [string]$appId) {
@@ -5032,6 +5057,8 @@ function Get-UpgradeArgs($app) {
 }
 
 # What a winget exit code means. Ok = the app is up to date afterwards (some codes only ask for a restart).
+# The optional third value: restart = finishes after a restart, skip = nothing winget can do (not counted
+# as a failure), admin = needs administrator rights, so it can be tried again elevated.
 function Get-WingetResult([int]$code) {
     if ($code -eq 0) { return @{ Ok = $true; Note = ''; Code = '0' } }
     $hex = '0x{0:X8}' -f ([int64]$code -band 0xFFFFFFFFL)
@@ -5039,8 +5066,10 @@ function Get-WingetResult([int]$code) {
         '0x8A150109' = @($true, 'restart Windows to finish', 'restart')
         '0x8A15010B' = @($true, 'Windows restarts to finish', 'restart')
         '0x8A15010E' = @($true, 'a newer version is already installed')
-        '0x8A150014' = @($false, 'winget no longer finds this app')
-        '0x8A15002B' = @($false, 'no update fits this install - update it from the app')
+        '0x8A150014' = @($false, 'winget no longer finds this app', 'skip')
+        '0x8A15002B' = @($false, 'winget has no update for this install - the app updates itself', 'skip')
+        '0x8A150049' = @($false, 'its installer failed - this usually needs administrator rights', 'admin')
+        '0x80073D28' = @($false, 'it needs administrator rights', 'admin')
         '0x8A150011' = @($false, 'the download failed its checksum - try again later')
         '0x8A150101' = @($false, 'the app is still running - close it and try again')
         '0x8A150102' = @($false, 'another installation is running - try again later')
@@ -5056,8 +5085,43 @@ function Get-WingetResult([int]$code) {
         '0x80072EFD' = @($false, 'download failed - could not reach the server')
         '0x80072EE2' = @($false, 'download failed - the connection timed out')
     }
-    if ($known.ContainsKey($hex)) { return @{ Ok = $known[$hex][0]; Note = $known[$hex][1]; Code = $hex; Restart = ($known[$hex].Count -gt 2) } }
+    if ($known.ContainsKey($hex)) {
+        $k = $known[$hex]
+        $tag = if ($k.Count -gt 2) { $k[2] } else { '' }
+        return @{ Ok = $k[0]; Note = $k[1]; Code = $hex; Restart = ($tag -eq 'restart'); Skip = ($tag -eq 'skip'); Admin = ($tag -eq 'admin') }
+    }
     return @{ Ok = $false; Note = 'winget exit code ' + $hex; Code = $hex }
+}
+
+# Runs winget again for these apps in one elevated window (one Windows prompt for all of them). The
+# commands go in as -EncodedCommand rather than a script file a non-admin process could swap before the
+# prompt; ids and sources were checked against ^[\w][\w.+-]*$ when winget listed them, so they are plain
+# words in that command. Returns id -> winget exit code, or $null when the prompt was declined.
+function Invoke-ElevatedRetry($apps) {
+    $result = Join-Path $env:TEMP ('swarlex-winget-admin-' + [guid]::NewGuid().ToString('N') + '.txt')
+    $q = "'" + $result.Replace("'", "''") + "'"
+    $cmd = '$ErrorActionPreference = ''Continue''; try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }' + "`n"
+    foreach ($a in $apps) {
+        if ($a.Id -notmatch '^[\w][\w.+-]*$') { continue }
+        $cmd += "Write-Host ''; Write-Host 'Updating $($a.Id)...' -ForegroundColor Cyan`n"
+        $cmd += "& winget.exe $(Get-UpgradeArgs $a)`n"
+        $cmd += "Add-Content -LiteralPath $q -Value ('$($a.Id)=' + `$LASTEXITCODE)`n"
+    }
+    $cmd += "Write-Host ''; Write-Host 'Done - this window closes by itself.' -ForegroundColor Green; Start-Sleep -Seconds 3`n"
+    $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($cmd))
+    try {
+        Start-Process -FilePath (Join-Path $PSHOME 'powershell.exe') -Verb RunAs -Wait -ArgumentList @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-EncodedCommand', $enc) -ErrorAction Stop
+    } catch {
+        return $null
+    }
+    $codes = @{}
+    if (Test-Path -LiteralPath $result) {
+        foreach ($l in [IO.File]::ReadAllLines($result)) {
+            if ($l -match '^([\w][\w.+-]*)=(-?\d+)$') { $codes[$Matches[1]] = [int]$Matches[2] }
+        }
+        Remove-Item -LiteralPath $result -Force -ErrorAction SilentlyContinue
+    }
+    return $codes
 }
 
 function Get-WingetUpdates {
@@ -5120,6 +5184,9 @@ $statusColor = 'DarkGray'
 
 while ($true) {
     $items = Get-WingetUpdates
+    # Recentred for the window as it is now: it may have been resized since the last screen
+    $ind = ' ' * (Get-Indent)
+    $pad = $ind + '  '
     Clear-Host
     Write-Host ''
     Write-Host ''
@@ -5143,7 +5210,7 @@ while ($true) {
 
     if ($items.Count -eq 0) {
         if ($statusMsg) {
-            Write-Host ($ind + '  ' + $statusMsg) -ForegroundColor $statusColor
+            Write-Fit ('  ' + $statusMsg) $statusColor
             Write-Host ''
             $statusMsg = $null
         }
@@ -5210,7 +5277,7 @@ while ($true) {
 
     Write-Host ''
     if ($statusMsg) {
-        Write-Host ($ind + '  ' + $statusMsg) -ForegroundColor $statusColor
+        Write-Fit ('  ' + $statusMsg) $statusColor
         Write-Host ''
         $statusMsg = $null
     }
@@ -5300,12 +5367,14 @@ while ($true) {
 
     $successfulUpdates = @()
     $failedUpdates = @()
+    $skippedUpdates = @()
+    $needAdmin = @()
     $doneApps = @()
     # Whatever hosts this window is updated last, after everything else is done
     $toUpgrade = @(@($toUpgrade | Where-Object { -not (Test-HostsSwarlex $_.Id) }) + @($toUpgrade | Where-Object { Test-HostsSwarlex $_.Id }))
 
     foreach ($targetApp in $toUpgrade) {
-        Write-Host ($ind + '  ' + (Format-Fit ($chev + ' Upgrading ' + $targetApp.Name + ' [' + $targetApp.Id + ']...') 2)) -ForegroundColor Cyan
+        Write-Fit ('  ' + $chev + ' Upgrading ' + $targetApp.Name + ' [' + $targetApp.Id + ']...') 'Cyan'
 
         if (Test-HostsSwarlex $targetApp.Id) {
             Write-Host ($ind + '    [!] Swarlex runs inside ' + $targetApp.Name + ', which has to close for this update.') -ForegroundColor Yellow
@@ -5352,19 +5421,62 @@ while ($true) {
         if ($res.Ok) {
             $msg = '  [+] ' + $targetApp.Name + ' - winget finished'
             if ($res.Note) { $msg += ' (' + $res.Note + ')' }
-            Write-Host ($ind + (Format-Fit $msg 0)) -ForegroundColor Green
+            Write-Fit $msg 'Green'
             $successfulUpdates += $targetApp.Name
             # after a restart-needed result the new version only shows once Windows has restarted
             if ($res.Restart) { Write-History 'Winget Upgrade' ($targetApp.Name + ' [' + $targetApp.Id + '] ' + $targetApp.Available + ' - restart to finish') }
             else { $doneApps += $targetApp }
+        } elseif ($res.Skip) {
+            # Not a failure: winget offers a version it cannot install over this copy (another installer
+            # type or scope); such apps update themselves
+            Write-Fit ('  [-] ' + $targetApp.Name + ' skipped:') 'Yellow'
+            Write-Fit ('      ' + $res.Note) 'DarkGray'
+            Write-Log 'WARN' ('winget skipped ' + $targetApp.Name + ' [' + $targetApp.Id + ']: ' + $res.Note + ' [' + $res.Code + ']')
+            Write-History 'Winget Upgrade' ($targetApp.Name + ' [' + $targetApp.Id + '] skipped - ' + $res.Note)
+            $skippedUpdates += $targetApp.Name
         } else {
-            Write-Host ($ind + (Format-Fit ('  [x] ' + $targetApp.Name + ' was not updated:') 0)) -ForegroundColor Red
-            Write-Host ($ind + (Format-Fit ('      ' + $res.Note) 0)) -ForegroundColor DarkGray
+            Write-Fit ('  [x] ' + $targetApp.Name + ' was not updated:') 'Red'
+            Write-Fit ('      ' + $res.Note) 'DarkGray'
             Write-Log 'ERROR' ('winget could not upgrade ' + $targetApp.Name + ' [' + $targetApp.Id + ']: ' + $res.Note + ' [' + $res.Code + ']')
             Write-History 'Winget Upgrade' ($targetApp.Name + ' [' + $targetApp.Id + '] failed - ' + $res.Note)
             $failedUpdates += $targetApp.Name
+            if ($res.Admin -and $env:IS_ADMIN -ne '1') { $needAdmin += $targetApp }
         }
         Write-Host ''
+    }
+
+    # Installers that failed for lack of administrator rights get one more go, elevated, if wanted
+    if ($needAdmin.Count -gt 0) {
+        Write-Fit ('  [!] ' + (($needAdmin | ForEach-Object { $_.Name }) -join ', ') + ' need administrator rights.') 'Yellow'
+        Write-Host ($ind + '  ' + $chev + ' ') -ForegroundColor Cyan -NoNewline
+        Write-Host 'Try again as administrator? One Windows prompt [Y/N]: ' -ForegroundColor White -NoNewline
+        $ans = [Console]::ReadLine()
+        Write-Host ''
+        if ($ans -and $ans.Trim() -match '^(y|yes)$') {
+            Write-Host ($ind + '  [*] The updates run in a separate administrator window...') -ForegroundColor Cyan
+            $codes = Invoke-ElevatedRetry $needAdmin
+            if ($null -eq $codes) {
+                Write-Fit '  [x] The administrator prompt was declined - nothing was changed.' 'Red'
+            } else {
+                foreach ($app in $needAdmin) {
+                    if (-not $codes.ContainsKey($app.Id)) {
+                        Write-Fit ('  [x] ' + $app.Name + ' - the administrator window did not finish it') 'Red'
+                        continue
+                    }
+                    $r2 = Get-WingetResult $codes[$app.Id]
+                    if ($r2.Ok) {
+                        Write-Fit ('  [+] ' + $app.Name + ' - winget finished as administrator') 'Green'
+                        $failedUpdates = @($failedUpdates | Where-Object { $_ -ne $app.Name })
+                        $successfulUpdates += $app.Name
+                        if (-not $r2.Restart) { $doneApps += $app }
+                    } else {
+                        Write-Fit ('  [x] ' + $app.Name + ' failed again as administrator: ' + $r2.Note) 'Red'
+                        Write-Log 'ERROR' ('winget could not upgrade ' + $app.Name + ' [' + $app.Id + '] as administrator: ' + $r2.Note + ' [' + $r2.Code + ']')
+                    }
+                }
+            }
+            Write-Host ''
+        }
     }
 
     # An installer can end with "success" and still leave the old version in place. Ask winget again:
@@ -5375,8 +5487,8 @@ while ($true) {
         foreach ($app in $doneApps) {
             $left = @($still | Where-Object { $_.Id -eq $app.Id -and $_.Available -eq $app.Available })
             if ($left.Count) {
-                Write-Host ($ind + (Format-Fit ('  [x] ' + $app.Name + ' was not updated:') 0)) -ForegroundColor Red
-                Write-Host ($ind + (Format-Fit ('      the installer finished, but ' + $left[0].Version + ' is still installed') 0)) -ForegroundColor DarkGray
+                Write-Fit ('  [x] ' + $app.Name + ' was not updated:') 'Red'
+                Write-Fit ('      the installer finished, but ' + $left[0].Version + ' is still installed') 'DarkGray'
                 Write-Log 'ERROR' ('winget upgrade of ' + $app.Name + ' [' + $app.Id + '] finished but the version did not change')
                 Write-History 'Winget Upgrade' ($app.Name + ' [' + $app.Id + '] failed - version unchanged')
                 $okList = New-Object Collections.ArrayList (, @($successfulUpdates))
@@ -5393,23 +5505,25 @@ while ($true) {
 
     Write-Host ($ind + $line) -ForegroundColor DarkGray
     Write-Host ''
-    if ($successfulUpdates.Count -gt 0 -and $failedUpdates.Count -eq 0) {
-        Write-Host ($ind + '  [+] ' + $successfulUpdates.Count + ' of ' + $toUpgrade.Count + $(if ($toUpgrade.Count -eq 1) { ' app' } else { ' apps' }) + ' successfully updated.') -ForegroundColor Green
-        $statusMsg = '[+] Upgraded ' + ($successfulUpdates -join ', ')
-        $statusColor = 'Green'
-        if ($successfulUpdates -contains 'Spotify' -or ($toUpgrade | Where-Object { $_.Id -eq 'Spotify.Spotify' -and $successfulUpdates -contains $_.Name })) {
-            Write-Host ''
-            Write-Host ($ind + '  [!] Tip: Spotify was updated. Re-apply it from Spotify > [1] Apply Spicetify.') -ForegroundColor Cyan
-        }
-    } elseif ($successfulUpdates.Count -gt 0 -and $failedUpdates.Count -gt 0) {
-        Write-Host ($ind + '  [!] Partial update: ' + ($successfulUpdates -join ', ') + ' succeeded.') -ForegroundColor Green
-        Write-Host ($ind + '  [x] Failed: ' + ($failedUpdates -join ', ')) -ForegroundColor Red
+    if ($successfulUpdates.Count -gt 0) { Write-Fit ('  [+] Updated: ' + ($successfulUpdates -join ', ')) 'Green' }
+    if ($skippedUpdates.Count -gt 0) { Write-Fit ('  [-] Skipped, they update themselves: ' + ($skippedUpdates -join ', ')) 'Yellow' }
+    if ($failedUpdates.Count -gt 0) { Write-Fit ('  [x] Failed: ' + ($failedUpdates -join ', ')) 'Red' }
+    if ($failedUpdates.Count -gt 0 -and $successfulUpdates.Count -gt 0) {
         $statusMsg = '[!] Partial update (' + $successfulUpdates.Count + ' succeeded, ' + $failedUpdates.Count + ' failed)'
         $statusColor = 'Yellow'
-    } else {
-        Write-Host ($ind + '  [x] Update process failed for: ' + ($failedUpdates -join ', ')) -ForegroundColor Red
+    } elseif ($failedUpdates.Count -gt 0) {
         $statusMsg = '[x] Failed to upgrade selected app(s)'
         $statusColor = 'Red'
+    } elseif ($successfulUpdates.Count -gt 0) {
+        $statusMsg = '[+] Upgraded ' + ($successfulUpdates -join ', ')
+        $statusColor = 'Green'
+    } else {
+        $statusMsg = '[-] Nothing winget could update - those apps update themselves'
+        $statusColor = 'Yellow'
+    }
+    if ($toUpgrade | Where-Object { $_.Id -eq 'Spotify.Spotify' -and $successfulUpdates -contains $_.Name }) {
+        Write-Host ''
+        Write-Host ($ind + '  [!] Tip: Spotify was updated. Re-apply it from Spotify > [1] Apply Spicetify.') -ForegroundColor Cyan
     }
     Write-Host ''
     Write-Host ($ind + '  Press Enter to continue...') -ForegroundColor DarkGray
