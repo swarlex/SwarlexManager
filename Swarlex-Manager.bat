@@ -5187,6 +5187,10 @@ function Get-WingetListLines {
         $text = ''
         if (Test-Path -LiteralPath $out) { $text = [IO.File]::ReadAllText($out, [Text.Encoding]::UTF8) }
         return ,@($text -split "`r?`n")
+    } catch {
+        # A scan that cannot start must not end the whole updater: it simply finds nothing
+        Write-Log 'ERROR' ('Could not run winget to list updates: ' + $_.Exception.Message)
+        return ,@()
     } finally {
         Remove-Item -LiteralPath $out, $err -Force -ErrorAction SilentlyContinue
     }
@@ -5407,6 +5411,8 @@ while ($true) {
     if ($toUpgrade.Count -eq 0) {
         $statusMsg = '[!] Invalid selection. Enter app number, list (e.g. 1,2), or A for all.'
         $statusColor = 'Yellow'
+        # Same list again - nothing changed, so no new scan
+        $nextItems = $items
         continue
     }
 
@@ -5430,6 +5436,7 @@ while ($true) {
     Write-Host ''
 
     $successfulUpdates = @()
+    $successfulIds = @()
     $failedUpdates = @()
     $skippedUpdates = @()
     $needAdmin = @()
@@ -5478,6 +5485,7 @@ while ($true) {
             if ($res.Note) { $msg += ' (' + $res.Note + ')' }
             Write-Fit $msg 'Green'
             $successfulUpdates += $targetApp.Name
+            $successfulIds += $targetApp.Id
             # after a restart-needed result the new version only shows once Windows has restarted
             if ($res.Restart) { Write-History 'Winget Upgrade' ($targetApp.Name + ' [' + $targetApp.Id + '] ' + $targetApp.Available + ' - restart to finish') }
             else { $doneApps += $targetApp }
@@ -5534,6 +5542,7 @@ while ($true) {
                         if ($r2.Note) { $msg += ' (' + $r2.Note + ')' }
                         Write-Fit $msg 'Green'
                         $successfulUpdates += $app.Name
+                        $successfulIds += $app.Id
                         if ($r2.Restart) { Write-History 'Winget Upgrade' ($app.Name + ' [' + $app.Id + '] ' + $app.Available + ' - restart to finish (as administrator)') }
                         else { $doneApps += $app }
                     } elseif ($r2.Skip) {
@@ -5566,6 +5575,7 @@ while ($true) {
                 $okList = New-Object Collections.ArrayList (, @($successfulUpdates))
                 $okList.Remove($app.Name)
                 $successfulUpdates = @($okList)
+                $successfulIds = @($successfulIds | Where-Object { $_ -ne $app.Id })
                 $failedUpdates += $app.Name
             } else {
                 Write-Host ($ind + '  [+] ' + $app.Name + ' updated to ' + $app.Available + '.') -ForegroundColor Green
@@ -5613,9 +5623,11 @@ while ($true) {
         exit 42
     }
     # The next screen needs no second scan (it took as long as the first one): the version check above
-    # already asked winget again; without one, the list is the same minus what was just updated
-    if ($doneApps.Count -gt 0) { $nextItems = @($still) }
-    else { $nextItems = @($items | Where-Object { $successfulUpdates -notcontains $_.Name }) }
+    # already asked winget again; without one - or if that scan came back empty - it is the list from
+    # before. Either way what was just updated (also when it only finishes after a restart) is left out,
+    # by id, since two apps can share a name.
+    $base = if ($doneApps.Count -gt 0 -and @($still).Count -gt 0) { @($still) } else { @($items) }
+    $nextItems = @($base | Where-Object { $successfulIds -notcontains $_.Id })
     Write-Host ''
     Write-Host ($ind + '  Press Enter to continue...') -ForegroundColor DarkGray
     [Console]::ReadLine() | Out-Null
