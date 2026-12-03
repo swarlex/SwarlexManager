@@ -5159,14 +5159,41 @@ function Invoke-ElevatedRetry($apps) {
     return $codes
 }
 
+# Runs "winget upgrade" (the list of available updates) and returns its output lines. It can take a while -
+# winget refreshes its catalogue first - so a spinner with the elapsed seconds shows that it is working.
+# The output goes to files, read as UTF-8, rather than a pipe, so the spinner can run meanwhile.
+function Get-WingetListLines {
+    $exe = @(Get-Command winget.exe -CommandType Application -ErrorAction SilentlyContinue)[0]
+    if (-not $exe) { return ,@() }
+    $id = [guid]::NewGuid().ToString('N')
+    $out = Join-Path $env:TEMP ('swarlex-winget-list-' + $id + '.out')
+    $err = Join-Path $env:TEMP ('swarlex-winget-list-' + $id + '.err')
+    try {
+        # The flags keep winget's first-run agreement prompt from waiting unseen in the captured output
+        $p = Start-Process -FilePath $exe.Source -ArgumentList 'upgrade --accept-source-agreements --disable-interactivity' -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+        $null = $p.Handle
+        $live = $true
+        try { $live = -not [Console]::IsOutputRedirected } catch { $live = $false }
+        $frames = [char[]]@(0x280B, 0x2819, 0x2839, 0x2838, 0x283C, 0x2834, 0x2826, 0x2827, 0x2807, 0x280F)
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        $i = 0
+        while (-not $p.WaitForExit(150)) {
+            if ($live) {
+                Write-Host ("`r" + $ind + '  ' + $frames[$i % $frames.Count] + ' Scanning for updates... ' + [int]$sw.Elapsed.TotalSeconds + 's   ') -ForegroundColor DarkGray -NoNewline
+                $i++
+            }
+        }
+        if ($live -and $i -gt 0) { Write-Host ("`r" + (' ' * ($ind.Length + 40)) + "`r") -NoNewline }
+        $text = ''
+        if (Test-Path -LiteralPath $out) { $text = [IO.File]::ReadAllText($out, [Text.Encoding]::UTF8) }
+        return ,@($text -split "`r?`n")
+    } finally {
+        Remove-Item -LiteralPath $out, $err -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Get-WingetUpdates {
-    try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
-    # The flags keep winget's first-run agreement prompt from waiting unseen in the captured output;
-    # Continue keeps one stderr line from stopping the whole updater
-    $ErrorActionPreference = 'Continue'
-    $raw = & winget.exe upgrade --accept-source-agreements --disable-interactivity 2>&1
-    $ErrorActionPreference = 'Stop'
-    $lines = @($raw | ForEach-Object { "$_" })
+    $lines = Get-WingetListLines
     $dashIdx = -1
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($lines[$i] -match '^-{10,}') { $dashIdx = $i; break }
@@ -5217,8 +5244,10 @@ function Get-WingetUpdates {
 $statusMsg = $null
 $statusColor = 'DarkGray'
 
+# After an update round the list is already known (see the end of the loop), so it is not scanned again
+$nextItems = $null
 while ($true) {
-    $items = Get-WingetUpdates
+    if ($null -ne $nextItems) { $items = $nextItems; $nextItems = $null } else { $items = Get-WingetUpdates }
     # Recentred for the window as it is now: it may have been resized since the last screen
     $ind = ' ' * (Get-Indent)
     $pad = $ind + '  '
@@ -5583,6 +5612,10 @@ while ($true) {
         # so staying open would leave two copies running
         exit 42
     }
+    # The next screen needs no second scan (it took as long as the first one): the version check above
+    # already asked winget again; without one, the list is the same minus what was just updated
+    if ($doneApps.Count -gt 0) { $nextItems = @($still) }
+    else { $nextItems = @($items | Where-Object { $successfulUpdates -notcontains $_.Name }) }
     Write-Host ''
     Write-Host ($ind + '  Press Enter to continue...') -ForegroundColor DarkGray
     [Console]::ReadLine() | Out-Null
