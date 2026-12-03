@@ -5164,7 +5164,7 @@ function Invoke-ElevatedRetry($apps) {
 # The output goes to files, read as UTF-8, rather than a pipe, so the spinner can run meanwhile.
 function Get-WingetListLines {
     $exe = @(Get-Command winget.exe -CommandType Application -ErrorAction SilentlyContinue)[0]
-    if (-not $exe) { return ,@() }
+    if (-not $exe) { Write-Log 'ERROR' 'winget.exe was not found'; return $null }
     $id = [guid]::NewGuid().ToString('N')
     $out = Join-Path $env:TEMP ('swarlex-winget-list-' + $id + '.out')
     $err = Join-Path $env:TEMP ('swarlex-winget-list-' + $id + '.err')
@@ -5252,13 +5252,12 @@ $statusColor = 'DarkGray'
 
 # After an update round the list is already known (see the end of the loop), so it is not scanned again
 $nextItems = $null
+$scanFailed = $false
 while ($true) {
-    if ($null -ne $nextItems) { $items = $nextItems; $nextItems = $null } else { $items = Get-WingetUpdates }
-    if ($null -eq $items) {
-        $items = @()
-        $statusMsg = '[x] winget could not be started - see swarlex.log'
-        $statusColor = 'Red'
-    }
+    # A reused list keeps the result of the scan it came from, including "the scan failed"
+    if ($null -ne $nextItems) { $items = $nextItems; $nextItems = $null }
+    else { $items = Get-WingetUpdates; $scanFailed = ($null -eq $items) }
+    if ($null -eq $items) { $items = @() }
     # Recentred for the window as it is now: it may have been resized since the last screen
     $ind = ' ' * (Get-Indent)
     $pad = $ind + '  '
@@ -5275,7 +5274,7 @@ while ($true) {
     Write-Host ($ind + [char]0x2570 + $bar + [char]0x256F) -ForegroundColor Cyan
     Write-Host ''
 
-    $statusText = if ($items.Count -eq 0) { 'Up to date' } elseif ($items.Count -eq 1) { '1 Update' } else { ($items.Count.ToString() + ' Updates') }
+    $statusText = if ($scanFailed) { 'Unknown' } elseif ($items.Count -eq 0) { 'Up to date' } elseif ($items.Count -eq 1) { '1 Update' } else { ($items.Count.ToString() + ' Updates') }
     $col1 = ('  ' + $dot + ' Status    : ' + $statusText).PadRight(34)
     $col2 = ($dot + ' Manager   : Winget').PadRight(30)
     Write-Host ($ind + $col1 + $col2) -ForegroundColor White
@@ -5289,7 +5288,8 @@ while ($true) {
             Write-Host ''
             $statusMsg = $null
         }
-        Write-Host ($ind + '  [+] All installed applications are currently up to date!') -ForegroundColor Green
+        if ($scanFailed) { Write-Fit '  [x] winget could not be started, so nothing was checked - see swarlex.log. [R] tries again.' 'Red' }
+        else { Write-Host ($ind + '  [+] All installed applications are currently up to date!') -ForegroundColor Green }
         Write-Host ''
         Write-Host ($ind + '  [R]  Refresh              Scan for updates again') -ForegroundColor White
         Write-Host ''
