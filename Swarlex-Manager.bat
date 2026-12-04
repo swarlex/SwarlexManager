@@ -18,7 +18,7 @@ chcp 65001 >nul <nul
 set "SWX_SELF=%~f0"
 set "SWX_SELF_NAME=%~nx0"
 :: Bump SWX_VERSION for every release; the release workflow refuses a tag that does not match it
-set "SWX_VERSION=1.3.1"
+set "SWX_VERSION=1.3.2"
 set "SWX_REPO=swarlex/SwarlexManager"
 set "SWX_BASE_PATH=%PATH%"
 set "GIT_TERMINAL_PROMPT=0"
@@ -5159,14 +5159,47 @@ function Invoke-ElevatedRetry($apps) {
     return $codes
 }
 
+# Runs "winget upgrade" (the list of available updates) and returns its output lines. It can take a while -
+# winget refreshes its catalogue first - so a spinner with the elapsed seconds shows that it is working.
+# The output goes to files, read as UTF-8, rather than a pipe, so the spinner can run meanwhile.
+function Get-WingetListLines {
+    $exe = @(Get-Command winget.exe -CommandType Application -ErrorAction SilentlyContinue)[0]
+    if (-not $exe) { Write-Log 'ERROR' 'winget.exe was not found'; return $null }
+    $id = [guid]::NewGuid().ToString('N')
+    $out = Join-Path $env:TEMP ('swarlex-winget-list-' + $id + '.out')
+    $err = Join-Path $env:TEMP ('swarlex-winget-list-' + $id + '.err')
+    try {
+        # The flags keep winget's first-run agreement prompt from waiting unseen in the captured output
+        $p = Start-Process -FilePath $exe.Source -ArgumentList 'upgrade --accept-source-agreements --disable-interactivity' -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+        $null = $p.Handle
+        $live = $true
+        try { $live = -not [Console]::IsOutputRedirected } catch { $live = $false }
+        $frames = [char[]]@(0x280B, 0x2819, 0x2839, 0x2838, 0x283C, 0x2834, 0x2826, 0x2827, 0x2807, 0x280F)
+        $sw = [Diagnostics.Stopwatch]::StartNew()
+        $i = 0
+        while (-not $p.WaitForExit(150)) {
+            if ($live) {
+                Write-Host ("`r" + $ind + '  ' + $frames[$i % $frames.Count] + ' Scanning for updates... ' + [int]$sw.Elapsed.TotalSeconds + 's   ') -ForegroundColor DarkGray -NoNewline
+                $i++
+            }
+        }
+        if ($live -and $i -gt 0) { Write-Host ("`r" + (' ' * ($ind.Length + 40)) + "`r") -NoNewline }
+        $text = ''
+        if (Test-Path -LiteralPath $out) { $text = [IO.File]::ReadAllText($out, [Text.Encoding]::UTF8) }
+        return ,@($text -split "`r?`n")
+    } catch {
+        # A scan that cannot start must not end the whole updater: it simply finds nothing
+        Write-Log 'ERROR' ('Could not run winget to list updates: ' + $_.Exception.Message)
+        return $null
+    } finally {
+        Remove-Item -LiteralPath $out, $err -Force -ErrorAction SilentlyContinue
+    }
+}
+
 function Get-WingetUpdates {
-    try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch { }
-    # The flags keep winget's first-run agreement prompt from waiting unseen in the captured output;
-    # Continue keeps one stderr line from stopping the whole updater
-    $ErrorActionPreference = 'Continue'
-    $raw = & winget.exe upgrade --accept-source-agreements --disable-interactivity 2>&1
-    $ErrorActionPreference = 'Stop'
-    $lines = @($raw | ForEach-Object { "$_" })
+    $lines = Get-WingetListLines
+    # $null = winget could not be started (not the same as "no updates")
+    if ($null -eq $lines) { return $null }
     $dashIdx = -1
     for ($i = 0; $i -lt $lines.Count; $i++) {
         if ($lines[$i] -match '^-{10,}') { $dashIdx = $i; break }
@@ -5217,8 +5250,14 @@ function Get-WingetUpdates {
 $statusMsg = $null
 $statusColor = 'DarkGray'
 
+# After an update round the list is already known (see the end of the loop), so it is not scanned again
+$nextItems = $null
+$scanFailed = $false
 while ($true) {
-    $items = Get-WingetUpdates
+    # A reused list keeps the result of the scan it came from, including "the scan failed"
+    if ($null -ne $nextItems) { $items = $nextItems; $nextItems = $null }
+    else { $items = Get-WingetUpdates; $scanFailed = ($null -eq $items) }
+    if ($null -eq $items) { $items = @() }
     # Recentred for the window as it is now: it may have been resized since the last screen
     $ind = ' ' * (Get-Indent)
     $pad = $ind + '  '
@@ -5235,7 +5274,7 @@ while ($true) {
     Write-Host ($ind + [char]0x2570 + $bar + [char]0x256F) -ForegroundColor Cyan
     Write-Host ''
 
-    $statusText = if ($items.Count -eq 0) { 'Up to date' } elseif ($items.Count -eq 1) { '1 Update' } else { ($items.Count.ToString() + ' Updates') }
+    $statusText = if ($scanFailed) { 'Unknown' } elseif ($items.Count -eq 0) { 'Up to date' } elseif ($items.Count -eq 1) { '1 Update' } else { ($items.Count.ToString() + ' Updates') }
     $col1 = ('  ' + $dot + ' Status    : ' + $statusText).PadRight(34)
     $col2 = ($dot + ' Manager   : Winget').PadRight(30)
     Write-Host ($ind + $col1 + $col2) -ForegroundColor White
@@ -5249,7 +5288,8 @@ while ($true) {
             Write-Host ''
             $statusMsg = $null
         }
-        Write-Host ($ind + '  [+] All installed applications are currently up to date!') -ForegroundColor Green
+        if ($scanFailed) { Write-Fit '  [x] winget could not be started, so nothing was checked - see swarlex.log. [R] tries again.' 'Red' }
+        else { Write-Host ($ind + '  [+] All installed applications are currently up to date!') -ForegroundColor Green }
         Write-Host ''
         Write-Host ($ind + '  [R]  Refresh              Scan for updates again') -ForegroundColor White
         Write-Host ''
@@ -5279,6 +5319,8 @@ while ($true) {
             Write-Host ($ind + '  [*] Scanning for application updates via Winget...') -ForegroundColor Cyan
             continue
         }
+        # Any other answer shows the same (empty) list again, without a new scan
+        $nextItems = $items
         continue
     }
 
@@ -5378,6 +5420,8 @@ while ($true) {
     if ($toUpgrade.Count -eq 0) {
         $statusMsg = '[!] Invalid selection. Enter app number, list (e.g. 1,2), or A for all.'
         $statusColor = 'Yellow'
+        # Same list again - nothing changed, so no new scan
+        $nextItems = $items
         continue
     }
 
@@ -5401,6 +5445,7 @@ while ($true) {
     Write-Host ''
 
     $successfulUpdates = @()
+    $successfulIds = @()
     $failedUpdates = @()
     $skippedUpdates = @()
     $needAdmin = @()
@@ -5449,6 +5494,7 @@ while ($true) {
             if ($res.Note) { $msg += ' (' + $res.Note + ')' }
             Write-Fit $msg 'Green'
             $successfulUpdates += $targetApp.Name
+            $successfulIds += ($targetApp.Id + "|" + $targetApp.Available)
             # after a restart-needed result the new version only shows once Windows has restarted
             if ($res.Restart) { Write-History 'Winget Upgrade' ($targetApp.Name + ' [' + $targetApp.Id + '] ' + $targetApp.Available + ' - restart to finish') }
             else { $doneApps += $targetApp }
@@ -5505,6 +5551,7 @@ while ($true) {
                         if ($r2.Note) { $msg += ' (' + $r2.Note + ')' }
                         Write-Fit $msg 'Green'
                         $successfulUpdates += $app.Name
+                        $successfulIds += ($app.Id + "|" + $app.Available)
                         if ($r2.Restart) { Write-History 'Winget Upgrade' ($app.Name + ' [' + $app.Id + '] ' + $app.Available + ' - restart to finish (as administrator)') }
                         else { $doneApps += $app }
                     } elseif ($r2.Skip) {
@@ -5527,7 +5574,11 @@ while ($true) {
     if ($doneApps.Count -gt 0) {
         Write-Host ($ind + '  [*] Checking the installed versions...') -ForegroundColor Cyan
         $still = Get-WingetUpdates
-        foreach ($app in $doneApps) {
+        if ($null -eq $still) {
+            # No list at all is not the same as "nothing left to update": nothing was verified
+            Write-Fit '  [!] Could not check the installed versions - winget did not start (see swarlex.log).' 'Yellow'
+        }
+        foreach ($app in @($doneApps | Where-Object { $null -ne $still })) {
             $left = @($still | Where-Object { $_.Id -eq $app.Id -and $_.Available -eq $app.Available })
             if ($left.Count) {
                 Write-Fit ('  [x] ' + $app.Name + ' was not updated:') 'Red'
@@ -5537,6 +5588,7 @@ while ($true) {
                 $okList = New-Object Collections.ArrayList (, @($successfulUpdates))
                 $okList.Remove($app.Name)
                 $successfulUpdates = @($okList)
+                $successfulIds = @($successfulIds | Where-Object { $_ -ne ($app.Id + "|" + $app.Available) })
                 $failedUpdates += $app.Name
             } else {
                 Write-Host ($ind + '  [+] ' + $app.Name + ' updated to ' + $app.Available + '.') -ForegroundColor Green
@@ -5583,6 +5635,12 @@ while ($true) {
         # so staying open would leave two copies running
         exit 42
     }
+    # The next screen needs no second scan (it took as long as the first one): the version check above
+    # already asked winget again; without one - or if that scan came back empty - it is the list from
+    # before. Either way what was just updated (also when it only finishes after a restart) is left out,
+    # by id, since two apps can share a name.
+    $base = if ($doneApps.Count -gt 0 -and $null -ne $still -and @($still).Count -gt 0) { @($still) } else { @($items) }
+    $nextItems = @($base | Where-Object { $successfulIds -notcontains ($_.Id + "|" + $_.Available) })
     Write-Host ''
     Write-Host ($ind + '  Press Enter to continue...') -ForegroundColor DarkGray
     [Console]::ReadLine() | Out-Null

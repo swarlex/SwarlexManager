@@ -2,6 +2,13 @@
 
 All notable changes. Downloads: [Releases](https://github.com/swarlex/SwarlexManager/releases).
 
+## 1.3.2
+### Fixed
+- After an update round, *App Updater* scanned every app again before the next screen appeared - on a PC
+  where winget's catalogue refresh fails that took 10 seconds with no sign of life, so Enter seemed to do
+  nothing. The list it already has is shown at once now.
+- The scan for updates shows a spinner and the seconds passed instead of a still line.
+
 ## 1.3.1
 *App Updater* handles installers that need administrator rights, and every screen stays centred.
 
