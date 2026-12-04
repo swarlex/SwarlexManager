@@ -2,7 +2,7 @@
 
 All notable changes. Downloads: [Releases](https://github.com/swarlex/SwarlexManager/releases).
 
-## Unreleased
+## 1.3.2
 ### Fixed
 - After an update round, *App Updater* scanned every app again before the next screen appeared - on a PC
   where winget's catalogue refresh fails that took 10 seconds with no sign of life, so Enter seemed to do
