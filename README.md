@@ -38,7 +38,7 @@ keeps itself up to date from this repository.
 3. **Pick your app.** `1` Discord, `2` Spotify or `3` Steam, then `1` again to install its mod (Vencord,
    Spicetify or Millennium). Swarlex fetches whatever it needs - Git, Node.js and the mod itself - on the way.
 
-When a Discord, Spotify or Steam update breaks a mod later, open **[6] Repair** and press Enter.
+When a Discord, Spotify or Steam update breaks a mod later, open **[7] Repair** and press Enter.
 
 > [!NOTE]
 > Needs Windows 10 or 11 and an internet connection. Git and Node.js are installed through `winget`
@@ -89,6 +89,7 @@ When a Discord, Spotify or Steam update breaks a mod later, open **[6] Repair** 
 - **Safety snapshots** are taken before every update; *Backup > Undo Last Update* rolls back, Vencord
   source included.
 - **App Updater** upgrades every app with a pending `winget` update.
+- **Install Apps** sets up common apps (7-Zip, WinRAR, VLC, browsers and more) from `winget` in one go.
 - Self-update, action history, a detailed log and *System Info* for bug reports.
 
 ## FAQ
@@ -140,7 +141,7 @@ The previous version is kept as `%APPDATA%\Swarlex Manager\Swarlex-Manager.previ
 <summary><b>Discord, Spotify or Steam updated and my mods are gone.</b></summary>
 <br>
 
-That is what client updates do. Open **[6] Repair**: it finds the client that lost its mod and puts it back.
+That is what client updates do. Open **[7] Repair**: it finds the client that lost its mod and puts it back.
 For Spotify, **Spotify > [3] Update Guard** stops it from updating itself in the first place.
 </details>
 

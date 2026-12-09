@@ -18,7 +18,7 @@ chcp 65001 >nul <nul
 set "SWX_SELF=%~f0"
 set "SWX_SELF_NAME=%~nx0"
 :: Bump SWX_VERSION for every release; the release workflow refuses a tag that does not match it
-set "SWX_VERSION=1.3.2"
+set "SWX_VERSION=1.4.0"
 set "SWX_REPO=swarlex/SwarlexManager"
 set "SWX_BASE_PATH=%PATH%"
 set "GIT_TERMINAL_PROMPT=0"
@@ -516,7 +516,8 @@ set "UPDATE_TXT=!C_YELLOW!Unprotected   !C_RESET!"
 
 set "SP_THEME=Default"
 
-call :PROBE_PROCS
+:: Arg "quick" (main menu): which apps are running is not shown there, so the process list is skipped
+if /i not "%~1"=="quick" call :PROBE_PROCS
 :: Also serves the Discord menu (target switcher), so that menu no longer probes twice
 call :PROBE_DISCORD_FLAVORS
 set "DISCORD_PATCHED=0"
@@ -851,7 +852,7 @@ exit /b 0
 :: -------------------------------------------------------------
 :MAIN_MENU
 call :CALC_CENTER
-call :DETECT_STATUS
+call :DETECT_STATUS quick
 cls
 echo.
 echo.
@@ -860,10 +861,33 @@ echo !INDENT!!C_CYAN!│!C_WHITE!                        S W A R L E X          
 echo !INDENT!!C_CYAN!│!C_GRAY!                        Control Center                        !C_CYAN!│!C_RESET!
 echo !INDENT!!C_CYAN!╰──────────────────────────────────────────────────────────────╯!C_RESET!
 echo.
-echo !INDENT!  !DISCORD_DOT! Discord   : !DISCORD_TXT!   !SPOTIFY_DOT! Spotify   : !SPOTIFY_TXT!
-echo !INDENT!  !VENCORD_DOT! Vencord   : !VENCORD_TXT!   !SPICETIFY_DOT! Spicetify : !SPICETIFY_TXT!
-echo !INDENT!  !STEAM_DOT! Steam     : !STEAM_TXT!   !MILL_DOT! Millennium: !MILL_TXT!
-echo !INDENT!  !PRIV_DOT! Privilege : !PRIV_TXT!   !UPDATE_DOT! Updates   : !UPDATE_TXT!
+:: Only what needs attention; each menu shows its own full status
+set "MM_NOTE="
+:: What was switched off on purpose (Uninject, Restore Spotify) is not flagged
+:: (Vencord: only when every unpatched Discord build was uninjected on purpose - one marker is not enough)
+if defined VENCORD_OFF (
+    set "VC_LEFT="
+    for %%F in (!FLAVOR_LIST!) do if "!PATCHED_%%F!"=="0" if not exist "!SWX_DATA!\vencord-uninjected-%%F" set "VC_LEFT=1"
+    if not defined VC_LEFT set "VENCORD_OFF="
+)
+if exist "!SWX_DATA!\spicetify-restored" set "SPICE_OFF="
+if defined VENCORD_OFF (
+    echo !INDENT!  !C_YELLOW!● Vencord is not patched into Discord - open [1] Discord!C_RESET!
+    set "MM_NOTE=1"
+)
+if defined SPICE_OFF (
+    echo !INDENT!  !C_YELLOW!● Spicetify is not applied to Spotify - open [2] Spotify!C_RESET!
+    set "MM_NOTE=1"
+)
+if "!MILL_STATE!"=="broken" (
+    echo !INDENT!  !C_RED!● Millennium is damaged - [7] Repair fixes it!C_RESET!
+    set "MM_NOTE=1"
+)
+if defined UPD_NOTE (
+    echo !INDENT!  !C_YELLOW!● Updates ready: !UPD_NOTE!!C_RESET!
+    set "MM_NOTE=1"
+)
+if not defined MM_NOTE echo !INDENT!  !C_GREEN!● Everything is patched and up to date!C_RESET!
 echo.
 echo !INDENT!!C_GRAY!────────────────────────────────────────────────────────────────!C_RESET!
 echo.
@@ -872,13 +896,14 @@ echo !INDENT!  !C_WHITE![!C_GREEN!2!C_WHITE!]  !C_GREEN!Spotify!C_WHITE!        
 echo !INDENT!  !C_WHITE![!C_BLUE!3!C_WHITE!]  !C_BLUE!Steam!C_WHITE!          Millennium Themes, Plugins ^& Updates!C_RESET!
 echo.
 echo !INDENT!  !C_WHITE![!C_CYAN!4!C_WHITE!]  !C_CYAN!App Updater!C_WHITE!    Scan ^& Upgrade Installed Apps [Winget]!C_RESET!
-echo !INDENT!  !C_WHITE![!C_MAGENTA!5!C_WHITE!]  !C_MAGENTA!Backup!C_WHITE!         Full Profile Backup ^& Restore [.zip]!C_RESET!
+echo !INDENT!  !C_WHITE![!C_GREEN!5!C_WHITE!]  !C_GREEN!Install Apps!C_WHITE!   7-Zip, WinRAR, VLC ^& More [Winget]!C_RESET!
+echo !INDENT!  !C_WHITE![!C_MAGENTA!6!C_WHITE!]  !C_MAGENTA!Backup!C_WHITE!         Full Profile Backup ^& Restore [.zip]!C_RESET!
 echo.
-echo !INDENT!  !C_WHITE![!C_RED!6!C_WHITE!]  !C_RED!Repair!C_WHITE!         Scan ^& Fix Common Problems [1-Click]!C_RESET!
+echo !INDENT!  !C_WHITE![!C_RED!7!C_WHITE!]  !C_RED!Repair!C_WHITE!         Scan ^& Fix Common Problems [1-Click]!C_RESET!
 if defined SWX_UPD (
-    echo !INDENT!  !C_WHITE![!C_YELLOW!7!C_WHITE!]  !C_YELLOW!Settings!C_WHITE!       !C_YELLOW!● Swarlex v!SWX_UPD! Is Ready To Install!C_RESET!
+    echo !INDENT!  !C_WHITE![!C_YELLOW!8!C_WHITE!]  !C_YELLOW!Settings!C_WHITE!       !C_YELLOW!● Swarlex v!SWX_UPD! Is Ready To Install!C_RESET!
 ) else (
-    echo !INDENT!  !C_WHITE![!C_YELLOW!7!C_WHITE!]  !C_YELLOW!Settings!C_WHITE!       Preferences, Admin Mode ^& Logs!C_RESET!
+    echo !INDENT!  !C_WHITE![!C_YELLOW!8!C_WHITE!]  !C_YELLOW!Settings!C_WHITE!       Preferences, Admin Mode ^& Logs!C_RESET!
 )
 echo.
 echo !INDENT!  !C_WHITE![!C_GRAY!0!C_WHITE!]  !C_GRAY!Exit!C_RESET!
@@ -886,7 +911,7 @@ echo.
 echo !INDENT!!C_GRAY!────────────────────────────────────────────────────────────────!C_RESET!
 echo.
 set "MAIN_CHOICE="
-set /p "MAIN_CHOICE=!PROMPT_INDENT!!C_CYAN!›!C_WHITE! Select an option [0-7]: !C_RESET!"
+set /p "MAIN_CHOICE=!PROMPT_INDENT!!C_CYAN!›!C_WHITE! Select an option [0-8]: !C_RESET!"
 if not defined MAIN_CHOICE (
     call :NO_INPUT || goto EXIT_SCRIPT
     goto MAIN_MENU
@@ -897,9 +922,10 @@ if "!MAIN_CHOICE!"=="1" goto ROUTE_VENCORD
 if "!MAIN_CHOICE!"=="2" goto ROUTE_SPICETIFY
 if "!MAIN_CHOICE!"=="3" goto MENU_STEAM
 if "!MAIN_CHOICE!"=="4" goto ROUTE_APP_UPDATER
-if "!MAIN_CHOICE!"=="5" goto MENU_BACKUP
-if "!MAIN_CHOICE!"=="6" goto ACTION_REPAIR
-if "!MAIN_CHOICE!"=="7" goto MENU_SETTINGS
+if "!MAIN_CHOICE!"=="5" goto ROUTE_APP_INSTALL
+if "!MAIN_CHOICE!"=="6" goto MENU_BACKUP
+if "!MAIN_CHOICE!"=="7" goto ACTION_REPAIR
+if "!MAIN_CHOICE!"=="8" goto MENU_SETTINGS
 if "!MAIN_CHOICE!"=="0" goto EXIT_SCRIPT
 if /i "!MAIN_CHOICE!"=="q" goto EXIT_SCRIPT
 if /i "!MAIN_CHOICE!"=="exit" goto EXIT_SCRIPT
@@ -910,7 +936,19 @@ goto MAIN_MENU
 :: -------------------------------------------------------------
 :: 4B. APPLICATION UPDATER (WINGET)
 :: -------------------------------------------------------------
+:ROUTE_APP_INSTALL
+set "SWX_WG_MODE=install"
+:: The same card the PowerShell side draws, so nothing jumps when it takes over (62 columns inside)
+set "WG_COL=!C_GREEN!"
+set "WG_TITLE=                   I N S T A L L   A P P S                    "
+goto ROUTE_WINGET
+
 :ROUTE_APP_UPDATER
+set "SWX_WG_MODE=update"
+set "WG_COL=!C_CYAN!"
+set "WG_TITLE=                    A P P   U P D A T E R                     "
+
+:ROUTE_WINGET
 call :CALC_CENTER
 where winget >nul 2>&1
 if errorlevel 1 (
@@ -930,7 +968,12 @@ if errorlevel 1 (
 cls
 echo.
 echo.
-call :SPINNER_STEP "Checking for available application updates via Winget..."
+echo !INDENT!!WG_COL!╭──────────────────────────────────────────────────────────────╮!C_RESET!
+echo !INDENT!!WG_COL!│!C_WHITE!!WG_TITLE!!WG_COL!│!C_RESET!
+echo !INDENT!!WG_COL!│!C_GRAY!               Windows Package Manager (Winget)               !WG_COL!│!C_RESET!
+echo !INDENT!!WG_COL!╰──────────────────────────────────────────────────────────────╯!C_RESET!
+echo.
+:: PowerShell's spinner ("Checking installed apps... 3s") appears here while winget runs
 call :RUN_PS WINGET_UPDATER
 if "!errorlevel!"=="42" goto SWX_QUIT
 goto MAIN_MENU
@@ -5054,8 +5097,12 @@ function Get-AppProcesses([string]$appName, [string]$appId) {
 
 # --source avoids winget searching (and possibly matching) every source, --silent keeps installers from
 # waiting on a window nobody sees
+# Apps from the Install Apps catalogue carry Verb = install; everything else is an upgrade.
 function Get-UpgradeArgs($app) {
-    $a = 'upgrade --id ' + $app.Id + ' -e'
+    $verb = if ($app.Verb -eq 'install') { 'install' } else { 'upgrade' }
+    $a = $verb + ' --id ' + $app.Id + ' -e'
+    # Install never upgrades: an app already there ends with "already installed" (0x8A150061), not an update
+    if ($verb -eq 'install') { $a += ' --no-upgrade' }
     if ($app.Source -match '^[\w][\w.-]*$') { $a += ' --source ' + $app.Source }
     return $a + ' --silent --accept-package-agreements --accept-source-agreements --disable-interactivity'
 }
@@ -5070,6 +5117,8 @@ function Get-WingetResult([int]$code) {
         '0x8A150109' = @($true, 'restart Windows to finish', 'restart')
         '0x8A15010B' = @($true, 'Windows restarts to finish', 'restart')
         '0x8A15010E' = @($true, 'a newer version is already installed')
+        '0x8A150061' = @($true, 'it was already installed')
+        '0x8A150002' = @($false, 'this winget is too old - update "App Installer" from the Microsoft Store')
         '0x8A150014' = @($false, 'winget no longer finds this app')
         '0x8A15002B' = @($false, 'winget has no update for this install - the app updates itself', 'skip')
         '0x8A150049' = @($false, 'its installer failed - this usually needs administrator rights', 'admin')
@@ -5135,7 +5184,7 @@ function Invoke-ElevatedRetry($apps) {
     foreach ($a in $apps) {
         if ($a.Id -notmatch '^[\w][\w.+-]*$') { continue }
         $argList = @((Get-UpgradeArgs $a) -split ' ' | Where-Object { $_ } | ForEach-Object { Quote $_ }) -join ' '
-        $cmd += '[Console]::WriteLine(); [Console]::WriteLine(' + (Quote ('Updating ' + $a.Id + '...')) + ')' + "`n"
+        $cmd += '[Console]::WriteLine(); [Console]::WriteLine(' + (Quote ($(if ($a.Verb -eq 'install') { 'Installing ' } else { 'Updating ' }) + $a.Id + '...')) + ')' + "`n"
         # (cleared first, so an app whose winget did not start never records the previous app's code)
         $cmd += '$global:LASTEXITCODE = $null; & $exe ' + $argList + "`n"
         $cmd += '$w.WriteLine(' + (Quote ($a.Id + '=')) + ' + $LASTEXITCODE); $w.Flush()' + "`n"
@@ -5159,10 +5208,12 @@ function Invoke-ElevatedRetry($apps) {
     return $codes
 }
 
-# Runs "winget upgrade" (the list of available updates) and returns its output lines. It can take a while -
-# winget refreshes its catalogue first - so a spinner with the elapsed seconds shows that it is working.
-# The output goes to files, read as UTF-8, rather than a pipe, so the spinner can run meanwhile.
-function Get-WingetListLines {
+# Runs "winget upgrade" (the list of available updates) - or, with -Installed, "winget list" (what is
+# installed) - and returns its output lines. It can take a while - winget refreshes its catalogue first -
+# so a spinner with the elapsed seconds shows that it is working. The output goes to files, read as UTF-8,
+# rather than a pipe, so the spinner can run meanwhile.
+function Get-WingetListLines([switch]$Installed) {
+    $wgArgs = if ($Installed) { 'list --source winget' } else { 'upgrade' }
     $exe = @(Get-Command winget.exe -CommandType Application -ErrorAction SilentlyContinue)[0]
     if (-not $exe) { Write-Log 'ERROR' 'winget.exe was not found'; return $null }
     $id = [guid]::NewGuid().ToString('N')
@@ -5170,7 +5221,7 @@ function Get-WingetListLines {
     $err = Join-Path $env:TEMP ('swarlex-winget-list-' + $id + '.err')
     try {
         # The flags keep winget's first-run agreement prompt from waiting unseen in the captured output
-        $p = Start-Process -FilePath $exe.Source -ArgumentList 'upgrade --accept-source-agreements --disable-interactivity' -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
+        $p = Start-Process -FilePath $exe.Source -ArgumentList ($wgArgs + ' --accept-source-agreements --disable-interactivity') -NoNewWindow -PassThru -RedirectStandardOutput $out -RedirectStandardError $err
         $null = $p.Handle
         $live = $true
         try { $live = -not [Console]::IsOutputRedirected } catch { $live = $false }
@@ -5179,11 +5230,14 @@ function Get-WingetListLines {
         $i = 0
         while (-not $p.WaitForExit(150)) {
             if ($live) {
-                Write-Host ("`r" + $ind + '  ' + $frames[$i % $frames.Count] + ' Scanning for updates... ' + [int]$sw.Elapsed.TotalSeconds + 's   ') -ForegroundColor DarkGray -NoNewline
+                Write-Host ("`r" + $ind + '  ' + $frames[$i % $frames.Count] + ' ' + $(if ($Installed) { 'Checking installed apps... ' } else { 'Scanning for updates... ' }) + [int]$sw.Elapsed.TotalSeconds + 's   ') -ForegroundColor DarkGray -NoNewline
                 $i++
             }
         }
         if ($live -and $i -gt 0) { Write-Host ("`r" + (' ' * ($ind.Length + 40)) + "`r") -NoNewline }
+        # "winget list" ends with 0 when it worked, or 0x8A150014 when none of the installed apps come from
+        # winget (a valid, empty answer); anything else means what is installed is unknown
+        if ($Installed -and $p.ExitCode -ne 0 -and $p.ExitCode -ne 0x8A150014) { Write-Log 'ERROR' ('winget list failed with exit code ' + ('0x{0:X8}' -f ([int64]$p.ExitCode -band 0xFFFFFFFFL))); return $null }
         $text = ''
         if (Test-Path -LiteralPath $out) { $text = [IO.File]::ReadAllText($out, [Text.Encoding]::UTF8) }
         return ,@($text -split "`r?`n")
@@ -5249,6 +5303,202 @@ function Get-WingetUpdates {
 
 $statusMsg = $null
 $statusColor = 'DarkGray'
+
+# ---------------- Install Apps (main menu [5], SWX_WG_MODE=install) ----------------
+# The catalogue: name, winget id, one line about it. To add an app, add a line - the id must be the exact
+# id in the winget source ("winget search <name>" shows it).
+$catalogue = @(
+    @('7-Zip',         '7zip.7zip',                  'Archiver - zip, 7z, rar and more'),
+    @('WinRAR',        'RARLab.WinRAR',              'Archiver - rar and zip'),
+    @('VLC',           'VideoLAN.VLC',               'Plays almost any video or audio'),
+    @('Google Chrome', 'Google.Chrome',              'Web browser'),
+    @('Firefox',       'Mozilla.Firefox',            'Web browser'),
+    @('Brave',         'Brave.Brave',                'Web browser with ad blocking'),
+    @('Discord',       'Discord.Discord',            'Chat - [1] Discord patches it'),
+    @('Spotify',       'Spotify.Spotify',            'Music - [2] Spotify mods it'),
+    @('Steam',         'Valve.Steam',                'Games - [3] Steam mods it'),
+    @('Notepad++',     'Notepad++.Notepad++',        'Text and code editor'),
+    @('VS Code',       'Microsoft.VisualStudioCode', 'Code editor'),
+    @('Everything',    'voidtools.Everything',       'Finds any file instantly'),
+    @('ShareX',        'ShareX.ShareX',              'Screenshots and screen recording'),
+    @('OBS Studio',    'OBSProject.OBSStudio',       'Recording and streaming'),
+    @('qBittorrent',   'qBittorrent.qBittorrent',    'Torrent client'),
+    @('PowerToys',     'Microsoft.PowerToys',        'Extra Windows tools from Microsoft')
+)
+
+# Ids of the catalogue apps that are installed, from one "winget list"; $null when winget could not run
+function Get-InstalledIds {
+    $lines = Get-WingetListLines -Installed
+    if ($null -eq $lines) { return $null }
+    $text = $lines -join "`n"
+    # Whole ids only. An id winget shortened in its table ("...VisualStudioCo" + ellipsis) is not guessed at -
+    # it could just as well be a related package (VS Code Insiders); such an app is simply not marked, and
+    # installing it then stops harmlessly with "already installed" (--no-upgrade)
+    $found = @()
+    foreach ($c in $catalogue) { if ($text -match ('(?im)(^|\s)' + [regex]::Escape($c[1]) + '(\s|$)')) { $found += $c[1] } }
+    return ,$found
+}
+
+function Write-CardHeader([string]$sub) {
+    Clear-Host
+    Write-Host ''
+    Write-Host ''
+    Write-Host ($ind + [char]0x256D + $bar + [char]0x256E) -ForegroundColor Green
+    Write-Host ($ind + [char]0x2502) -ForegroundColor Green -NoNewline
+    Write-Host (Format-Center 'I N S T A L L   A P P S') -ForegroundColor White -NoNewline
+    Write-Host ([char]0x2502) -ForegroundColor Green
+    Write-Host ($ind + [char]0x2502) -ForegroundColor Green -NoNewline
+    Write-Host (Format-Center $sub) -ForegroundColor DarkGray -NoNewline
+    Write-Host ([char]0x2502) -ForegroundColor Green
+    Write-Host ($ind + [char]0x2570 + $bar + [char]0x256F) -ForegroundColor Green
+    Write-Host ''
+}
+
+if ($env:SWX_WG_MODE -eq 'install') {
+    $installed = $null
+    $listFailed = $false
+    while ($true) {
+        $ind = ' ' * (Get-Indent)
+        $pad = $ind + '  '
+        # What is installed is checked once, then kept up to date from the installs made here ([R] checks again)
+        if ($null -eq $installed) {
+            $installed = Get-InstalledIds
+            $listFailed = ($null -eq $installed)
+            if ($listFailed) { $installed = @() }
+        }
+        Write-CardHeader 'Windows Package Manager (Winget)'
+        $col1 = ('  ' + $dot + ' Apps      : ' + $catalogue.Count).PadRight(34)
+        $col2 = ($dot + ' Installed : ' + $(if ($listFailed) { 'Unknown' } else { [string]$installed.Count })).PadRight(30)
+        Write-Host ($ind + $col1 + $col2) -ForegroundColor White
+        Write-Host ''
+        Write-Host ($ind + $line) -ForegroundColor DarkGray
+        Write-Host ''
+        for ($i = 0; $i -lt $catalogue.Count; $i++) {
+            $c = $catalogue[$i]
+            $has = $installed -contains $c[1]
+            Write-Host ($ind + '  ') -NoNewline
+            Write-Host ('[' + ($i + 1) + ']').PadRight(5) -ForegroundColor Cyan -NoNewline
+            Write-Host $c[0].PadRight(15) -ForegroundColor $(if ($has) { 'Green' } else { 'White' }) -NoNewline
+            $desc = if ($has) { 'installed' } else { $c[2] }
+            if ($desc.Length -gt 40) { $desc = $desc.Substring(0, 39) + '~' }
+            Write-Host $desc -ForegroundColor DarkGray
+        }
+        Write-Host ''
+        if ($listFailed) { Write-Fit '  [!] winget could not list the installed apps (see swarlex.log) - installing still works.' 'Yellow'; Write-Host '' }
+        if ($statusMsg) { Write-Fit ('  ' + $statusMsg) $statusColor; Write-Host ''; $statusMsg = $null }
+        Write-Host ($ind + '  Installing accepts the app''s own licence (WinRAR is a trial).') -ForegroundColor DarkGray
+        Write-Host ''
+        Write-Host ($ind + '  [R]  Refresh              Check what is installed again') -ForegroundColor White
+        Write-Host ''
+        Write-Host ($ind + '  [0]  Back                 Return to Main Menu') -ForegroundColor White
+        Write-Host ''
+        Write-Host ($ind + $line) -ForegroundColor DarkGray
+        Write-Host ''
+        Write-Host ($ind + '  ' + $chev + ' ') -ForegroundColor Green -NoNewline
+        Write-Host 'Select app(s) to install (e.g. 1 or 1,3-5): ' -ForegroundColor White -NoNewline
+        $in = [Console]::ReadLine()
+        if ($null -eq $in) { break }
+        $in = $in.Trim()
+        if (-not $in -or $in -eq '0' -or $in -ieq 'b' -or $in -ieq 'back' -or $in -ieq 'q' -or $in -ieq 'exit') { break }
+        if ($in -ieq 'r' -or $in -ieq 'refresh') { $installed = $null; Write-CardHeader 'Windows Package Manager (Winget)'; continue }
+
+        $sel = @()
+        foreach ($tok in ($in -split '[,\s]+')) {
+            # At most 3 digits and ranges clamped to the list: a huge number must not crash or hang the screen
+            if ($tok -match '^(\d{1,3})-(\d{1,3})$') { for ($k = [Math]::Max(1, [int]$Matches[1]); $k -le [Math]::Min([int]$Matches[2], $catalogue.Count); $k++) { $sel += ($k - 1) } }
+            elseif ($tok -match '^\d{1,3}$' -and [int]$tok -ge 1 -and [int]$tok -le $catalogue.Count) { $sel += ([int]$tok - 1) }
+        }
+        $sel = @($sel | Select-Object -Unique)
+        if ($sel.Count -eq 0) { $statusMsg = '[!] Invalid selection. Enter a number, a list (1,3) or a range (2-5).'; $statusColor = 'Yellow'; continue }
+
+        Write-CardHeader 'Installing Applications'
+        Write-Host ($ind + $line) -ForegroundColor DarkGray
+        Write-Host ''
+        $script:SourceWarned = $false
+        $done = @(); $failed = @(); $already = @(); $needAdmin = @()
+        foreach ($idx in $sel) {
+            $c = $catalogue[$idx]
+            $app = [pscustomobject]@{ Name = $c[0]; Id = $c[1]; Source = 'winget'; Verb = 'install'; Available = '' }
+            if ($installed -contains $app.Id) {
+                Write-Fit ('  [-] ' + $app.Name + ' is already installed - [4] App Updater keeps it up to date.') 'DarkGray'
+                $already += $app.Name
+                Write-Host ''
+                continue
+            }
+            Write-Fit ('  ' + $chev + ' Installing ' + $app.Name + ' [' + $app.Id + ']...') 'Cyan'
+            $res = Get-WingetResult (Invoke-Tool 'winget' (Get-UpgradeArgs $app))
+            # "Already installed" (0x8A150061), "a newer version is installed" (0x8A15010E) or "no update for
+            # this install" (Skip): it was there all along
+            if ($res.Code -eq '0x8A150061' -or $res.Code -eq '0x8A15010E' -or $res.Skip) {
+                Write-Fit ('  [-] ' + $app.Name + ' was already installed - winget left it as it is.') 'DarkGray'
+                $installed += $app.Id
+                $already += $app.Name
+            } elseif ($res.Ok) {
+                $msg = '  [+] ' + $app.Name + ' installed'
+                if ($res.Note) { $msg += ' (' + $res.Note + ')' }
+                Write-Fit $msg 'Green'
+                Write-History 'Install App' ($app.Name + ' [' + $app.Id + ']')
+                $installed += $app.Id
+                $done += $app.Name
+            } else {
+                Write-Fit ('  [x] ' + $app.Name + ' was not installed:') 'Red'
+                Write-Fit ('      ' + $res.Note) 'DarkGray'
+                Write-Log 'ERROR' ('winget could not install ' + $app.Name + ' [' + $app.Id + ']: ' + $res.Note + ' [' + $res.Code + ']')
+                Write-History 'Install App' ($app.Name + ' [' + $app.Id + '] failed - ' + $res.Note)
+                $failed += $app.Name
+                if ($res.Admin -and $env:IS_ADMIN -ne '1') { $needAdmin += $app }
+            }
+            Write-Host ''
+        }
+
+        # Installers that need administrator rights get one more go, elevated, if wanted (same as App Updater)
+        if ($needAdmin.Count -gt 0) {
+            Write-Fit ('  [!] ' + (($needAdmin | ForEach-Object { $_.Name }) -join ', ') + ' need administrator rights.') 'Yellow'
+            Write-Host ($ind + '  ' + $chev + ' ') -ForegroundColor Cyan -NoNewline
+            Write-Host 'Try again as administrator? One Windows prompt [Y/N]: ' -ForegroundColor White -NoNewline
+            $ans = [Console]::ReadLine()
+            Write-Host ''
+            if ($ans -and $ans.Trim() -match '^(y|yes)$') {
+                Write-Host ($ind + '  [*] The installs run in a separate administrator window...') -ForegroundColor Cyan
+                $codes = Invoke-ElevatedRetry $needAdmin
+                if ($null -eq $codes) { Write-Fit '  [x] The administrator prompt was declined - nothing was changed.' 'Red' }
+                elseif ($codes -is [bool]) { Write-Fit '  [x] winget was not found in App Installer''s own folder - nothing was run as administrator.' 'Red' }
+                elseif ($codes -is [string]) { Write-Fit '  [x] Too many apps for one administrator window - select fewer and try again.' 'Red' }
+                else {
+                    foreach ($app in $needAdmin) {
+                        if (-not $codes.ContainsKey($app.Id)) { Write-Fit ('  [x] ' + $app.Name + ' - the administrator window did not finish it') 'Red'; continue }
+                        $r2 = Get-WingetResult $codes[$app.Id]
+                        if ($r2.Ok) {
+                            Write-Fit ('  [+] ' + $app.Name + ' installed as administrator') 'Green'
+                            Write-History 'Install App' ($app.Name + ' [' + $app.Id + '] (as administrator)')
+                            $failList = New-Object Collections.ArrayList (, @($failed))
+                            $failList.Remove($app.Name)
+                            $failed = @($failList)
+                            $installed += $app.Id
+                            $done += $app.Name
+                        } else {
+                            Write-Fit ('  [x] ' + $app.Name + ' failed again as administrator: ' + $r2.Note) 'Red'
+                            Write-Log 'ERROR' ('winget could not install ' + $app.Name + ' [' + $app.Id + '] as administrator: ' + $r2.Note + ' [' + $r2.Code + ']')
+                        }
+                    }
+                }
+                Write-Host ''
+            }
+        }
+
+        Write-Host ($ind + $line) -ForegroundColor DarkGray
+        Write-Host ''
+        if ($done.Count) { Write-Fit ('  [+] Installed: ' + ($done -join ', ')) 'Green' }
+        if ($already.Count) { Write-Fit ('  [-] Already installed: ' + ($already -join ', ')) 'DarkGray' }
+        if ($failed.Count) { Write-Fit ('  [x] Failed: ' + ($failed -join ', ')) 'Red' }
+        $statusMsg = if ($failed.Count) { '[!] ' + $failed.Count + ' app(s) could not be installed' } elseif ($done.Count) { '[+] Installed ' + ($done -join ', ') } else { $null }
+        $statusColor = if ($failed.Count) { 'Yellow' } else { 'Green' }
+        Write-Host ''
+        Write-Host ($ind + '  Press Enter to continue...') -ForegroundColor DarkGray
+        [Console]::ReadLine() | Out-Null
+    }
+    exit 0
+}
 
 # After an update round the list is already known (see the end of the loop), so it is not scanned again
 $nextItems = $null
@@ -5400,13 +5650,14 @@ while ($true) {
         $tokens = $in -split '[,\s]+'
         $selIndices = @()
         foreach ($tok in $tokens) {
-            if ($tok -match '^(\d+)-(\d+)$') {
+            # At most 3 digits and the range clamped to the list: a huge number must not crash or hang the screen
+            if ($tok -match '^(\d{1,3})-(\d{1,3})$') {
                 $start = [int]$matches[1]
-                $end = [int]$matches[2]
+                $end = [Math]::Min([int]$matches[2], $items.Count)
                 for ($k = $start; $k -le $end; $k++) {
                     if ($k -ge 1 -and $k -le $items.Count) { $selIndices += ($k - 1) }
                 }
-            } elseif ($tok -match '^\d+$') {
+            } elseif ($tok -match '^\d{1,3}$') {
                 $val = [int]$tok
                 if ($val -ge 1 -and $val -le $items.Count) { $selIndices += ($val - 1) }
             }
