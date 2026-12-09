@@ -2,6 +2,22 @@
 
 All notable changes. Downloads: [Releases](https://github.com/swarlex/SwarlexManager/releases).
 
+## Unreleased
+A new *Install Apps* menu, and a main menu that only shows what needs you.
+
+### Added
+- *[5] Install Apps* installs common apps from winget in one go: 7-Zip, WinRAR, VLC, Chrome, Firefox,
+  Brave, Discord, Spotify, Steam, Notepad++, VS Code, Everything, ShareX, OBS Studio, qBittorrent and
+  PowerToys. Apps already installed are marked; installers that need administrator rights can be tried
+  again elevated with one Windows prompt, as in App Updater.
+
+### Changed
+- The main menu no longer lists eight status rows. It shows only what needs attention (Vencord not patched,
+  Spicetify not applied, Millennium damaged, updates ready) - or one line saying all is well. What you
+  switched off yourself (Uninject, Restore Spotify) is not flagged. The full status stays in each menu.
+- The main menu opens faster: it no longer lists the running processes.
+- Main menu numbers: *[5] Install Apps* is new, so Backup is now [6], Repair [7] and Settings [8].
+
 ## 1.3.2
 ### Fixed
 - After an update round, *App Updater* scanned every app again before the next screen appeared - on a PC
