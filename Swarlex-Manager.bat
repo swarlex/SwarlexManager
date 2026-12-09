@@ -5102,6 +5102,9 @@ function ConvertTo-Selection([string]$text, [int]$count) {
 # Files that are locked are skipped. Returns the bytes deleted, or with -Measure the bytes it would delete.
 function Clear-Tree([string]$dir, [datetime]$before, [switch]$Measure) {
     $sum = 0L
+    # A folder that is itself a link (a cache folder pointed somewhere else) is not cleaned at all
+    $self = Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
+    if (-not $self -or ($self.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return 0L }
     $items = @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)
     foreach ($it in $items) {
         if ($it.Attributes -band [IO.FileAttributes]::ReparsePoint) {
@@ -5148,11 +5151,23 @@ function Get-RecycleBinSize {
 }
 
 function Invoke-Cleanup {
+    # Never as administrator. Every folder cleaned here can be written by the user's own non-elevated programs,
+    # which could swap a folder for a link while the walk runs and so make an elevated Swarlex delete files
+    # anywhere. As the user it can only delete what the user could delete anyway.
+    if ($env:IS_ADMIN -eq '1') {
+        Write-Card 'C L E A N U P' 'Free Disk Space' 'Cyan'
+        Write-Fit '  [!] Cleanup does not run as administrator - it only cleans your own folders, which needs no admin rights, and running it elevated could be abused to delete files elsewhere.' 'Yellow'
+        Write-Fit '  Open Swarlex normally (Settings > [3] Start As Admin: Off) and try again.' 'DarkGray'
+        Write-Host ''
+        Write-Host ($ind + '  Press Enter to continue...') -ForegroundColor DarkGray
+        [Console]::ReadLine() | Out-Null
+        return
+    }
     $now = Get-Date
     $day = $now.AddDays(-1)
     # Name, folders, only files older than (temp: a day; caches: everything), note
     $targets = @(
-        @{ Name = 'Temporary files'; Dirs = @($env:TEMP) + $(if ($env:IS_ADMIN -eq '1') { @(Join-Path $env:SystemRoot 'Temp') } else { @() }); Before = $day; Note = 'older than a day' }
+        @{ Name = 'Temporary files'; Dirs = @($env:TEMP); Before = $day; Note = 'older than a day' }
         @{ Name = 'Browser caches'; Dirs = (Get-BrowserCaches); Before = $now; Note = 'logins and history are kept' }
         @{ Name = 'Crash dumps and error reports'; Dirs = @((Join-Path $env:LOCALAPPDATA 'CrashDumps'), (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\WER\ReportArchive'), (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\WER\ReportQueue')); Before = $now; Note = '' }
         @{ Name = 'Recycle Bin'; Dirs = @(); Before = $now; Note = 'emptied for good' }
@@ -5520,7 +5535,7 @@ function Invoke-ElevatedRetry($apps) {
 # rather than a pipe, so the spinner can run meanwhile.
 function Get-WingetListLines([switch]$Installed, [string]$Search) {
     # A search query reaches winget only after Select-FromSearch checked it (letters, digits, spaces, . + -)
-    $wgArgs = if ($Search) { 'search --source winget --count 25 "' + $Search + '"' } elseif ($Installed) { 'list --source winget' } else { 'upgrade' }
+    $wgArgs = if ($Search) { 'search --source winget --count 25 -q "' + $Search + '"' } elseif ($Installed) { 'list --source winget' } else { 'upgrade' }
     $strict = $Installed -or [bool]$Search
     $exe = @(Get-Command winget.exe -CommandType Application -ErrorAction SilentlyContinue)[0]
     if (-not $exe) { Write-Log 'ERROR' 'winget.exe was not found'; return $null }
