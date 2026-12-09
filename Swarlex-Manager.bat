@@ -5184,8 +5184,14 @@ function Invoke-Cleanup {
     $day = $now.AddDays(-1)
     # The temp folder only when it is the user's own (inside the profile). A TEMP pointed at a shared folder
     # such as C:\Temp lets other users plant links while the walk runs, so it is not cleaned.
+    # (TEMP is often written with 8.3 short names - C:\Users\JOHNSM~1\... - so it is expanded first)
     $tempDir = (Get-Item -LiteralPath $env:TEMP -Force -ErrorAction SilentlyContinue).FullName
-    $ownTemp = $tempDir -and $tempDir.StartsWith($env:USERPROFILE.TrimEnd('\') + '\', 'OrdinalIgnoreCase')
+    try {
+        Add-Type -Namespace Swx -Name Path -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern uint GetLongPathName(string s, System.Text.StringBuilder l, uint n);' -ErrorAction Stop
+        $sb = New-Object Text.StringBuilder 1024
+        if ($tempDir -and [Swx.Path]::GetLongPathName($tempDir, $sb, 1024) -gt 0) { $tempDir = $sb.ToString() }
+    } catch { }
+    $ownTemp = $tempDir -and $env:USERPROFILE -and $tempDir.StartsWith($env:USERPROFILE.TrimEnd('\') + '\', 'OrdinalIgnoreCase')
     # Name, folders, only files older than (temp: a day; caches: everything), note
     $targets = @(
         @{ Name = 'Temporary files'; Dirs = $(if ($ownTemp) { @($tempDir) } else { @() }); Before = $day; Note = $(if ($ownTemp) { 'older than a day' } else { 'skipped - TEMP is a shared folder' }) }
@@ -5237,8 +5243,11 @@ function Invoke-Cleanup {
             $got = 0L
             if ($t.Name -eq 'Recycle Bin') {
                 $beforeSize = Get-RecycleBinSize
-                # Clear-RecycleBin reports an error on an empty bin, so an empty one is simply left alone
-                if ($beforeSize -gt 0) {
+                # Clear-RecycleBin reports an error on an empty bin, so an empty one is left alone. Empty means
+                # no items - a bin holding only folders can report a size of 0
+                $binItems = 0
+                try { $binItems = @((New-Object -ComObject Shell.Application).Namespace(10).Items()).Count } catch { }
+                if ($binItems -gt 0) {
                     try { Clear-RecycleBin -Force -ErrorAction Stop }
                     catch {
                         Write-Fit ('  [x] The Recycle Bin could not be emptied: ' + $_.Exception.Message) 'Red'
