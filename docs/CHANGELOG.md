@@ -2,7 +2,7 @@
 
 All notable changes. Downloads: [Releases](https://github.com/swarlex/SwarlexManager/releases).
 
-## Unreleased
+## 1.4.0
 A new *Install Apps* menu, and a main menu that only shows what needs you.
 
 ### Added
