@@ -5321,15 +5321,11 @@ function Get-InstalledIds {
     $lines = Get-WingetListLines -Installed
     if ($null -eq $lines) { return $null }
     $text = $lines -join "`n"
-    # winget shortens long ids to fit its table ("Microsoft.VisualStudioCo..." with one ellipsis character),
-    # so a shortened id that starts the catalogue id counts too
-    $ell = [string][char]0x2026
-    $cut = @([regex]::Matches($text, '(?m)(?:^|\s)(\S{8,})' + $ell) | ForEach-Object { $_.Groups[1].Value })
+    # Whole ids only. An id winget shortened in its table ("...VisualStudioCo" + ellipsis) is not guessed at -
+    # it could just as well be a related package (VS Code Insiders); such an app is simply not marked, and
+    # installing it then stops harmlessly with "already installed" (--no-upgrade)
     $found = @()
-    foreach ($c in $catalogue) {
-        if ($text -match ('(?im)(^|\s)' + [regex]::Escape($c[1]) + '(\s|$)')) { $found += $c[1]; continue }
-        foreach ($p in $cut) { if ($c[1].StartsWith($p, 'OrdinalIgnoreCase')) { $found += $c[1]; break } }
-    }
+    foreach ($c in $catalogue) { if ($text -match ('(?im)(^|\s)' + [regex]::Escape($c[1]) + '(\s|$)')) { $found += $c[1] } }
     return ,$found
 }
 
