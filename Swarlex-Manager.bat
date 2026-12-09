@@ -864,7 +864,12 @@ echo.
 :: Only what needs attention; each menu shows its own full status
 set "MM_NOTE="
 :: What was switched off on purpose (Uninject, Restore Spotify) is not flagged
-if exist "!SWX_DATA!\vencord-uninjected-*" set "VENCORD_OFF="
+:: (Vencord: only when every unpatched Discord build was uninjected on purpose - one marker is not enough)
+if defined VENCORD_OFF (
+    set "VC_LEFT="
+    for %%F in (!FLAVOR_LIST!) do if "!PATCHED_%%F!"=="0" if not exist "!SWX_DATA!\vencord-uninjected-%%F" set "VC_LEFT=1"
+    if not defined VC_LEFT set "VENCORD_OFF="
+)
 if exist "!SWX_DATA!\spicetify-restored" set "SPICE_OFF="
 if defined VENCORD_OFF (
     echo !INDENT!  !C_YELLOW!● Vencord is not patched into Discord - open [1] Discord!C_RESET!
@@ -5088,6 +5093,8 @@ function Get-AppProcesses([string]$appName, [string]$appId) {
 function Get-UpgradeArgs($app) {
     $verb = if ($app.Verb -eq 'install') { 'install' } else { 'upgrade' }
     $a = $verb + ' --id ' + $app.Id + ' -e'
+    # Install never upgrades: an app already there ends with "already installed" (0x8A150061), not an update
+    if ($verb -eq 'install') { $a += ' --no-upgrade' }
     if ($app.Source -match '^[\w][\w.-]*$') { $a += ' --source ' + $app.Source }
     return $a + ' --silent --accept-package-agreements --accept-source-agreements --disable-interactivity'
 }
@@ -5219,6 +5226,8 @@ function Get-WingetListLines([switch]$Installed) {
             }
         }
         if ($live -and $i -gt 0) { Write-Host ("`r" + (' ' * ($ind.Length + 40)) + "`r") -NoNewline }
+        # "winget list" ends with 0 when it worked; anything else means what is installed is unknown
+        if ($Installed -and $p.ExitCode -ne 0) { Write-Log 'ERROR' ('winget list failed with exit code ' + ('0x{0:X8}' -f ([int64]$p.ExitCode -band 0xFFFFFFFFL))); return $null }
         $text = ''
         if (Test-Path -LiteralPath $out) { $text = [IO.File]::ReadAllText($out, [Text.Encoding]::UTF8) }
         return ,@($text -split "`r?`n")
@@ -5312,8 +5321,15 @@ function Get-InstalledIds {
     $lines = Get-WingetListLines -Installed
     if ($null -eq $lines) { return $null }
     $text = $lines -join "`n"
+    # winget shortens long ids to fit its table ("Microsoft.VisualStudioCo..." with one ellipsis character),
+    # so a shortened id that starts the catalogue id counts too
+    $ell = [string][char]0x2026
+    $cut = @([regex]::Matches($text, '(?m)(?:^|\s)(\S{8,})' + $ell) | ForEach-Object { $_.Groups[1].Value })
     $found = @()
-    foreach ($c in $catalogue) { if ($text -match ('(?im)(^|\s)' + [regex]::Escape($c[1]) + '(\s|$)')) { $found += $c[1] } }
+    foreach ($c in $catalogue) {
+        if ($text -match ('(?im)(^|\s)' + [regex]::Escape($c[1]) + '(\s|$)')) { $found += $c[1]; continue }
+        foreach ($p in $cut) { if ($c[1].StartsWith($p, 'OrdinalIgnoreCase')) { $found += $c[1]; break } }
+    }
     return ,$found
 }
 
@@ -5364,6 +5380,8 @@ if ($env:SWX_WG_MODE -eq 'install') {
         Write-Host ''
         if ($listFailed) { Write-Fit '  [!] Could not check what is installed - winget did not start (see swarlex.log).' 'Yellow'; Write-Host '' }
         if ($statusMsg) { Write-Fit ('  ' + $statusMsg) $statusColor; Write-Host ''; $statusMsg = $null }
+        Write-Host ($ind + '  Installing accepts the app''s own licence (WinRAR is a trial).') -ForegroundColor DarkGray
+        Write-Host ''
         Write-Host ($ind + '  [R]  Refresh              Check what is installed again') -ForegroundColor White
         Write-Host ''
         Write-Host ($ind + '  [0]  Back                 Return to Main Menu') -ForegroundColor White
@@ -5380,8 +5398,9 @@ if ($env:SWX_WG_MODE -eq 'install') {
 
         $sel = @()
         foreach ($tok in ($in -split '[,\s]+')) {
-            if ($tok -match '^(\d+)-(\d+)$') { for ($k = [int]$Matches[1]; $k -le [int]$Matches[2]; $k++) { if ($k -ge 1 -and $k -le $catalogue.Count) { $sel += ($k - 1) } } }
-            elseif ($tok -match '^\d+$' -and [int]$tok -ge 1 -and [int]$tok -le $catalogue.Count) { $sel += ([int]$tok - 1) }
+            # At most 3 digits and ranges clamped to the list: a huge number must not crash or hang the screen
+            if ($tok -match '^(\d{1,3})-(\d{1,3})$') { for ($k = [Math]::Max(1, [int]$Matches[1]); $k -le [Math]::Min([int]$Matches[2], $catalogue.Count); $k++) { $sel += ($k - 1) } }
+            elseif ($tok -match '^\d{1,3}$' -and [int]$tok -ge 1 -and [int]$tok -le $catalogue.Count) { $sel += ([int]$tok - 1) }
         }
         $sel = @($sel | Select-Object -Unique)
         if ($sel.Count -eq 0) { $statusMsg = '[!] Invalid selection. Enter a number, a list (1,3) or a range (2-5).'; $statusColor = 'Yellow'; continue }
@@ -5409,6 +5428,11 @@ if ($env:SWX_WG_MODE -eq 'install') {
                 Write-History 'Install App' ($app.Name + ' [' + $app.Id + ']')
                 $installed += $app.Id
                 $done += $app.Name
+            } elseif ($res.Skip) {
+                # winget finds it installed in a way the list above did not show (another installer or scope)
+                Write-Fit ('  [-] ' + $app.Name + ' is already installed - ' + $res.Note) 'DarkGray'
+                $installed += $app.Id
+                $already += $app.Name
             } else {
                 Write-Fit ('  [x] ' + $app.Name + ' was not installed:') 'Red'
                 Write-Fit ('      ' + $res.Note) 'DarkGray'
@@ -5619,13 +5643,14 @@ while ($true) {
         $tokens = $in -split '[,\s]+'
         $selIndices = @()
         foreach ($tok in $tokens) {
-            if ($tok -match '^(\d+)-(\d+)$') {
+            # At most 3 digits and the range clamped to the list: a huge number must not crash or hang the screen
+            if ($tok -match '^(\d{1,3})-(\d{1,3})$') {
                 $start = [int]$matches[1]
-                $end = [int]$matches[2]
+                $end = [Math]::Min([int]$matches[2], $items.Count)
                 for ($k = $start; $k -le $end; $k++) {
                     if ($k -ge 1 -and $k -le $items.Count) { $selIndices += ($k - 1) }
                 }
-            } elseif ($tok -match '^\d+$') {
+            } elseif ($tok -match '^\d{1,3}$') {
                 $val = [int]$tok
                 if ($val -ge 1 -and $val -le $items.Count) { $selIndices += ($val - 1) }
             }
