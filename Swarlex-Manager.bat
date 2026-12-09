@@ -76,7 +76,7 @@ call :CALC_CENTER
 :: 2. PRIVILEGE AND ENVIRONMENT DETECTION
 :: -------------------------------------------------------------
 :: By full path: a "fltmc.bat" next to Swarlex must not be able to answer this check
-"%SystemRoot%System32ltmc.exe" >nul 2>&1
+"%SystemRoot%\System32\fltmc.exe" >nul 2>&1
 if errorlevel 1 (
     set "IS_ADMIN=0"
     set "ADMIN_TAG=[Standard]"
