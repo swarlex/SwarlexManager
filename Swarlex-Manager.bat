@@ -905,13 +905,14 @@ if defined SWX_UPD (
 ) else (
     echo !INDENT!  !C_WHITE![!C_YELLOW!8!C_WHITE!]  !C_YELLOW!Settings!C_WHITE!       Preferences, Admin Mode ^& Logs!C_RESET!
 )
+echo !INDENT!  !C_WHITE![!C_BLUE!9!C_WHITE!]  !C_BLUE!PC Tools!C_WHITE!       Cleanup ^& Startup Apps!C_RESET!
 echo.
 echo !INDENT!  !C_WHITE![!C_GRAY!0!C_WHITE!]  !C_GRAY!Exit!C_RESET!
 echo.
 echo !INDENT!!C_GRAY!────────────────────────────────────────────────────────────────!C_RESET!
 echo.
 set "MAIN_CHOICE="
-set /p "MAIN_CHOICE=!PROMPT_INDENT!!C_CYAN!›!C_WHITE! Select an option [0-8]: !C_RESET!"
+set /p "MAIN_CHOICE=!PROMPT_INDENT!!C_CYAN!›!C_WHITE! Select an option [0-9]: !C_RESET!"
 if not defined MAIN_CHOICE (
     call :NO_INPUT || goto EXIT_SCRIPT
     goto MAIN_MENU
@@ -926,12 +927,53 @@ if "!MAIN_CHOICE!"=="5" goto ROUTE_APP_INSTALL
 if "!MAIN_CHOICE!"=="6" goto MENU_BACKUP
 if "!MAIN_CHOICE!"=="7" goto ACTION_REPAIR
 if "!MAIN_CHOICE!"=="8" goto MENU_SETTINGS
+if "!MAIN_CHOICE!"=="9" goto MENU_PCTOOLS
 if "!MAIN_CHOICE!"=="0" goto EXIT_SCRIPT
 if /i "!MAIN_CHOICE!"=="q" goto EXIT_SCRIPT
 if /i "!MAIN_CHOICE!"=="exit" goto EXIT_SCRIPT
 
 goto MAIN_MENU
 
+
+:: -------------------------------------------------------------
+:: 4C. PC TOOLS - CLEANUP AND STARTUP APPS
+:: -------------------------------------------------------------
+:MENU_PCTOOLS
+call :CALC_CENTER
+cls
+echo.
+echo.
+echo !INDENT!!C_BLUE!╭──────────────────────────────────────────────────────────────╮!C_RESET!
+echo !INDENT!!C_BLUE!│!C_WHITE!                        P C   T O O L S                       !C_BLUE!│!C_RESET!
+echo !INDENT!!C_BLUE!╰──────────────────────────────────────────────────────────────╯!C_RESET!
+echo.
+echo !INDENT!!C_GRAY!────────────────────────────────────────────────────────────────!C_RESET!
+echo.
+echo !INDENT!  !C_WHITE![!C_CYAN!1!C_WHITE!]  !C_CYAN!Cleanup!C_WHITE!             Temp Files, Recycle Bin ^& Caches!C_RESET!
+echo !INDENT!  !C_WHITE![!C_CYAN!2!C_WHITE!]  !C_CYAN!Startup Apps!C_WHITE!        Turn Sign-In Programs On / Off!C_RESET!
+echo.
+echo !INDENT!  !C_WHITE![!C_GRAY!0!C_WHITE!]  !C_GRAY!Back!C_WHITE!                Return to Main Menu!C_RESET!
+echo.
+echo !INDENT!!C_GRAY!────────────────────────────────────────────────────────────────!C_RESET!
+echo.
+set "PT_CHOICE="
+set /p "PT_CHOICE=!PROMPT_INDENT!!C_BLUE!›!C_WHITE! Select an option [0-2]: !C_RESET!"
+if not defined PT_CHOICE (
+    call :NO_INPUT || goto EXIT_SCRIPT
+    goto MENU_PCTOOLS
+)
+set "NO_INPUT_COUNT=0"
+set "PT_CHOICE=!PT_CHOICE: =!"
+set "SWX_TOOL="
+if "!PT_CHOICE!"=="1" set "SWX_TOOL=cleanup"
+if "!PT_CHOICE!"=="2" set "SWX_TOOL=startup"
+if defined SWX_TOOL (
+    call :RUN_PS PCTOOLS
+    goto MENU_PCTOOLS
+)
+if "!PT_CHOICE!"=="0" goto MAIN_MENU
+if /i "!PT_CHOICE!"=="b" goto MAIN_MENU
+goto MENU_PCTOOLS
 
 :: -------------------------------------------------------------
 :: 4B. APPLICATION UPDATER (WINGET)
@@ -5005,6 +5047,270 @@ if ($script:fixable -eq 0 -and $script:manual -eq 0) {
 }
 exit ([Math]::Min($script:fixable, 98))
 ::SWX_PS_END
+::SWX_PS_BEGIN PCTOOLS
+# PC Tools (main menu [9]). SWX_TOOL = cleanup: frees space from temp files, the Recycle Bin, browser
+# caches and crash reports. SWX_TOOL = startup: turns sign-in programs on or off the way Task Manager does.
+$ind = ' ' * (Get-Indent)
+$line = ([string][char]0x2500) * 64
+$bar = ([string][char]0x2500) * 62
+$chev = [char]0x203A
+
+function Format-Center([string]$text, [int]$width = 62) {
+    $p = $width - $text.Length
+    if ($p -lt 0) { return $text.Substring(0, $width) }
+    return (' ' * [math]::Floor($p / 2)) + $text + (' ' * ($p - [math]::Floor($p / 2)))
+}
+function Write-Card([string]$title, [string]$sub, [string]$color) {
+    Clear-Host
+    Write-Host ''
+    Write-Host ''
+    Write-Host ($ind + [char]0x256D + $bar + [char]0x256E) -ForegroundColor $color
+    Write-Host ($ind + [char]0x2502) -ForegroundColor $color -NoNewline
+    Write-Host (Format-Center $title) -ForegroundColor White -NoNewline
+    Write-Host ([char]0x2502) -ForegroundColor $color
+    Write-Host ($ind + [char]0x2502) -ForegroundColor $color -NoNewline
+    Write-Host (Format-Center $sub) -ForegroundColor DarkGray -NoNewline
+    Write-Host ([char]0x2502) -ForegroundColor $color
+    Write-Host ($ind + [char]0x2570 + $bar + [char]0x256F) -ForegroundColor $color
+    Write-Host ''
+}
+function Write-Fit([string]$text, [string]$color) {
+    $lead = $text.Length - $text.TrimStart().Length
+    $parts = Split-Fit $text.Trim() (64 - $lead - 2)
+    Write-Host ($ind + (' ' * $lead) + $parts[0]) -ForegroundColor $color
+    foreach ($p in @($parts | Select-Object -Skip 1)) { Write-Host ($ind + (' ' * ($lead + 2)) + $p) -ForegroundColor $color }
+}
+function Read-Choice([string]$prompt) {
+    Write-Host ($ind + '  ' + $chev + ' ') -ForegroundColor Cyan -NoNewline
+    Write-Host $prompt -ForegroundColor White -NoNewline
+    $r = [Console]::ReadLine()
+    if ($null -eq $r) { return $null }
+    return $r.Trim()
+}
+function ConvertTo-Selection([string]$text, [int]$count) {
+    $sel = @()
+    foreach ($tok in ($text -split '[,\s]+')) {
+        if ($tok -match '^(\d{1,3})-(\d{1,3})$') { for ($k = [Math]::Max(1, [int]$Matches[1]); $k -le [Math]::Min([int]$Matches[2], $count); $k++) { $sel += ($k - 1) } }
+        elseif ($tok -match '^\d{1,3}$' -and [int]$tok -ge 1 -and [int]$tok -le $count) { $sel += ([int]$tok - 1) }
+    }
+    return ,@($sel | Select-Object -Unique)
+}
+
+# ---------------- Cleanup ----------------
+# Walks a folder without ever following a link (junction or symlink) out of it: a link is removed as a
+# link. Only files last changed before $before are deleted - recent temp files may still be in use.
+# Files that are locked are skipped. Returns the bytes deleted, or with -Measure the bytes it would delete.
+function Clear-Tree([string]$dir, [datetime]$before, [switch]$Measure) {
+    $sum = 0L
+    $items = @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)
+    foreach ($it in $items) {
+        if ($it.Attributes -band [IO.FileAttributes]::ReparsePoint) {
+            if (-not $Measure) { try { if ($it.PSIsContainer) { [IO.Directory]::Delete($it.FullName, $false) } else { [IO.File]::Delete($it.FullName) } } catch { } }
+            continue
+        }
+        if ($it.PSIsContainer) {
+            $sum += Clear-Tree $it.FullName $before -Measure:$Measure
+            if (-not $Measure -and $it.LastWriteTime -lt $before) {
+                try { if (@(Get-ChildItem -LiteralPath $it.FullName -Force -ErrorAction Stop).Count -eq 0) { [IO.Directory]::Delete($it.FullName, $false) } } catch { }
+            }
+        } elseif ($it.LastWriteTime -lt $before) {
+            if ($Measure) { $sum += $it.Length }
+            else { try { [IO.File]::Delete($it.FullName); $sum += $it.Length } catch { } }
+        }
+    }
+    return $sum
+}
+
+# Cache folders of Chromium browsers (every profile) and Firefox
+function Get-BrowserCaches {
+    $roots = @('Google\Chrome\User Data', 'Microsoft\Edge\User Data', 'BraveSoftware\Brave-Browser\User Data', 'Vivaldi\User Data', 'Opera Software\Opera Stable', 'Opera Software\Opera GX Stable')
+    $dirs = @()
+    foreach ($r in $roots) {
+        $base = Join-Path $env:LOCALAPPDATA $r
+        if (-not (Test-Path -LiteralPath $base)) { continue }
+        foreach ($p in @(@(Get-Item -LiteralPath $base) + @(Get-ChildItem -LiteralPath $base -Directory -ErrorAction SilentlyContinue))) {
+            foreach ($c in 'Cache', 'Code Cache', 'GPUCache') {
+                $d = Join-Path $p.FullName $c
+                if (Test-Path -LiteralPath $d -PathType Container) { $dirs += $d }
+            }
+        }
+    }
+    $ff = Join-Path $env:LOCALAPPDATA 'Mozilla\Firefox\Profiles'
+    foreach ($p in @(Get-ChildItem -LiteralPath $ff -Directory -ErrorAction SilentlyContinue)) {
+        $d = Join-Path $p.FullName 'cache2'
+        if (Test-Path -LiteralPath $d -PathType Container) { $dirs += $d }
+    }
+    return ,$dirs
+}
+
+function Get-RecycleBinSize {
+    try { return [long](@((New-Object -ComObject Shell.Application).Namespace(10).Items()) | Measure-Object -Property Size -Sum).Sum } catch { return 0L }
+}
+
+function Invoke-Cleanup {
+    $now = Get-Date
+    $day = $now.AddDays(-1)
+    # Name, folders, only files older than (temp: a day; caches: everything), note
+    $targets = @(
+        @{ Name = 'Temporary files'; Dirs = @($env:TEMP) + $(if ($env:IS_ADMIN -eq '1') { @(Join-Path $env:SystemRoot 'Temp') } else { @() }); Before = $day; Note = 'older than a day' }
+        @{ Name = 'Browser caches'; Dirs = (Get-BrowserCaches); Before = $now; Note = 'logins and history are kept' }
+        @{ Name = 'Crash dumps and error reports'; Dirs = @((Join-Path $env:LOCALAPPDATA 'CrashDumps'), (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\WER\ReportArchive'), (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\WER\ReportQueue')); Before = $now; Note = '' }
+        @{ Name = 'Recycle Bin'; Dirs = @(); Before = $now; Note = 'emptied for good' }
+    )
+    while ($true) {
+        $ind = ' ' * (Get-Indent)
+        Write-Card 'C L E A N U P' 'Free Disk Space' 'Cyan'
+        Write-Host ($ind + '  [*] Measuring...') -ForegroundColor DarkGray
+        foreach ($t in $targets) {
+            if ($t.Name -eq 'Recycle Bin') { $t.Size = Get-RecycleBinSize; continue }
+            $s = 0L
+            foreach ($d in $t.Dirs) { if (Test-Path -LiteralPath $d) { $s += Clear-Tree $d $t.Before -Measure } }
+            $t.Size = $s
+        }
+        Write-Card 'C L E A N U P' 'Free Disk Space' 'Cyan'
+        $total = 0L
+        for ($i = 0; $i -lt $targets.Count; $i++) {
+            $t = $targets[$i]
+            $total += $t.Size
+            Write-Host ($ind + '  ') -NoNewline
+            Write-Host ('[' + ($i + 1) + ']').PadRight(5) -ForegroundColor Cyan -NoNewline
+            Write-Host $t.Name.PadRight(31) -ForegroundColor White -NoNewline
+            Write-Host (Format-Size $t.Size).PadLeft(9) -ForegroundColor $(if ($t.Size -gt 100MB) { 'Yellow' } else { 'DarkGray' }) -NoNewline
+            Write-Host $(if ($t.Note) { '  ' + $t.Note } else { '' }) -ForegroundColor DarkGray
+        }
+        Write-Host ''
+        $open = @('chrome', 'msedge', 'brave', 'firefox', 'opera', 'vivaldi' | Where-Object { Get-Process -Name $_ -ErrorAction SilentlyContinue })
+        if ($open.Count) { Write-Fit ('  [!] Open browsers keep part of their cache locked: ' + ($open -join ', ') + '. Close them for a full clean.') 'Yellow'; Write-Host '' }
+        Write-Fit ('  Total: ' + (Format-Size $total) + '. Discord, Spotify and Steam caches are cleaned from their own menus.') 'DarkGray'
+        Write-Host ''
+        Write-Host ($ind + '  [A]  All                  Clean everything above') -ForegroundColor White
+        Write-Host ($ind + '  [0]  Back') -ForegroundColor White
+        Write-Host ''
+        $in = Read-Choice 'Clean which (e.g. 1 or 1,2 or A): '
+        if ($null -eq $in -or -not $in -or $in -eq '0' -or $in -ieq 'b') { return }
+        $sel = if ($in -ieq 'a' -or $in -ieq 'all') { 0..($targets.Count - 1) } else { ConvertTo-Selection $in $targets.Count }
+        if (@($sel).Count -eq 0) { continue }
+        $size = 0L; foreach ($k in $sel) { $size += $targets[$k].Size }
+        Write-Host ''
+        $ok = Read-Choice ('Delete ' + (Format-Size $size) + ' for good? [Y/N]: ')
+        if ($ok -notmatch '^(y|yes)$') { continue }
+        Write-Host ''
+        $freed = 0L
+        foreach ($k in $sel) {
+            $t = $targets[$k]
+            $got = 0L
+            if ($t.Name -eq 'Recycle Bin') {
+                $beforeSize = $t.Size
+                try { Clear-RecycleBin -Force -ErrorAction Stop } catch { }
+                $got = [Math]::Max(0L, $beforeSize - (Get-RecycleBinSize))
+            } else {
+                foreach ($d in $t.Dirs) { if (Test-Path -LiteralPath $d) { $got += Clear-Tree $d $t.Before } }
+            }
+            $freed += $got
+            Write-Host ($ind + '  [+] ' + $t.Name + ': ' + (Format-Size $got) + ' freed') -ForegroundColor Green
+        }
+        Write-History 'Cleanup' ((Format-Size $freed) + ' freed')
+        Write-Host ''
+        Write-Fit ('  [+] ' + (Format-Size $freed) + ' freed in total. Files that were in use were left alone.') 'Green'
+        Write-Host ''
+        Write-Host ($ind + '  Press Enter to continue...') -ForegroundColor DarkGray
+        [Console]::ReadLine() | Out-Null
+    }
+}
+
+# ---------------- Startup apps ----------------
+# Where Windows keeps sign-in programs, and where it stores their on/off state (Task Manager's switch)
+function Get-StartupEntries {
+    $approvedRoot = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved'
+    $list = @()
+    $runKeys = @(
+        @{ Hive = 'HKCU'; Path = 'Software\Microsoft\Windows\CurrentVersion\Run'; Approved = 'Run'; Scope = 'You' }
+        @{ Hive = 'HKLM'; Path = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run'; Approved = 'Run'; Scope = 'All users' }
+        @{ Hive = 'HKLM'; Path = 'SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run'; Approved = 'Run32'; Scope = 'All users' }
+    )
+    foreach ($k in $runKeys) {
+        $key = Get-Item -LiteralPath ($k.Hive + ':\' + $k.Path) -ErrorAction SilentlyContinue
+        if (-not $key) { continue }
+        foreach ($n in $key.GetValueNames()) {
+            if (-not $n) { continue }
+            $list += [pscustomobject]@{ Name = $n; Command = [string]$key.GetValue($n); Scope = $k.Scope; Hive = $k.Hive; ApprovedKey = ($k.Hive + ':\' + $approvedRoot + '\' + $k.Approved); ValueName = $n }
+        }
+    }
+    $folders = @(
+        @{ Dir = [Environment]::GetFolderPath('Startup'); Hive = 'HKCU'; Scope = 'You' }
+        @{ Dir = [Environment]::GetFolderPath('CommonStartup'); Hive = 'HKLM'; Scope = 'All users' }
+    )
+    foreach ($f in $folders) {
+        foreach ($file in @(Get-ChildItem -LiteralPath $f.Dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' })) {
+            $list += [pscustomobject]@{ Name = $file.BaseName; Command = $file.FullName; Scope = $f.Scope; Hive = $f.Hive; ApprovedKey = ($f.Hive + ':\' + $approvedRoot + '\StartupFolder'); ValueName = $file.Name }
+        }
+    }
+    foreach ($e in $list) {
+        # No entry, or an even first byte (2, 6): on. An odd first byte (3, 7): switched off.
+        $v = $null
+        try { $v = (Get-ItemProperty -LiteralPath $e.ApprovedKey -Name $e.ValueName -ErrorAction Stop).($e.ValueName) } catch { }
+        $e | Add-Member -NotePropertyName Enabled -NotePropertyValue (-not ($v -is [byte[]] -and $v.Length -gt 0 -and ($v[0] -band 1)))
+    }
+    return ,@($list | Sort-Object Name)
+}
+
+function Set-StartupEntry($e, [bool]$on) {
+    # 12 bytes like Task Manager writes them: 02 = on; 03 = off, followed by the time it was switched off
+    $bytes = New-Object byte[] 12
+    if ($on) { $bytes[0] = 2 } else { $bytes[0] = 3; [Array]::Copy([BitConverter]::GetBytes((Get-Date).ToFileTime()), 0, $bytes, 4, 8) }
+    if (-not (Test-Path -LiteralPath $e.ApprovedKey)) { New-Item -Path $e.ApprovedKey -Force | Out-Null }
+    Set-ItemProperty -LiteralPath $e.ApprovedKey -Name $e.ValueName -Value $bytes -Type Binary
+}
+
+function Invoke-Startup {
+    $note = $null; $noteColor = 'Green'
+    while ($true) {
+        $ind = ' ' * (Get-Indent)
+        $entries = Get-StartupEntries
+        Write-Card 'S T A R T U P   A P P S' 'Programs That Start When You Sign In' 'Cyan'
+        if ($entries.Count -eq 0) { Write-Host ($ind + '  [-] No programs start at sign-in.') -ForegroundColor DarkGray }
+        for ($i = 0; $i -lt $entries.Count; $i++) {
+            $e = $entries[$i]
+            $nm = if ($e.Name.Length -gt 30) { $e.Name.Substring(0, 29) + '~' } else { $e.Name }
+            Write-Host ($ind + '  ') -NoNewline
+            Write-Host ('[' + ($i + 1) + ']').PadRight(5) -ForegroundColor Cyan -NoNewline
+            Write-Host $nm.PadRight(32) -ForegroundColor $(if ($e.Enabled) { 'White' } else { 'DarkGray' }) -NoNewline
+            Write-Host $(if ($e.Enabled) { 'On ' } else { 'Off' }) -ForegroundColor $(if ($e.Enabled) { 'Green' } else { 'DarkGray' }) -NoNewline
+            Write-Host ('   ' + $e.Scope) -ForegroundColor DarkGray
+        }
+        Write-Host ''
+        if ($note) { Write-Fit ('  ' + $note) $noteColor; Write-Host ''; $note = $null }
+        Write-Fit '  A number switches that program on or off (nothing is deleted). Changes apply at the next sign-in.' 'DarkGray'
+        Write-Host ''
+        Write-Host ($ind + '  [0]  Back') -ForegroundColor White
+        Write-Host ''
+        $in = Read-Choice 'Switch which (e.g. 1 or 1,3): '
+        if ($null -eq $in -or -not $in -or $in -eq '0' -or $in -ieq 'b') { return }
+        $sel = ConvertTo-Selection $in $entries.Count
+        if (@($sel).Count -eq 0) { $note = '[!] Enter a number from the list.'; $noteColor = 'Yellow'; continue }
+        $msgs = @()
+        foreach ($k in $sel) {
+            $e = $entries[$k]
+            # Programs for all users are switched in HKLM, which needs administrator rights
+            if ($e.Hive -eq 'HKLM' -and $env:IS_ADMIN -ne '1') { $msgs += ($e.Name + ' is set for all users - Settings > [4] Run As Admin Now to change it'); continue }
+            try {
+                Set-StartupEntry $e (-not $e.Enabled)
+                $msgs += ($e.Name + ' ' + $(if ($e.Enabled) { 'switched off' } else { 'switched on' }))
+                Write-History 'Startup Apps' ($e.Name + ' ' + $(if ($e.Enabled) { 'off' } else { 'on' }))
+            } catch { $msgs += ($e.Name + ': ' + $_.Exception.Message) }
+        }
+        $note = '[*] ' + ($msgs -join '; ')
+        $noteColor = 'Cyan'
+    }
+}
+
+switch ($env:SWX_TOOL) {
+    'cleanup' { Invoke-Cleanup }
+    'startup' { Invoke-Startup }
+}
+exit 0
+::SWX_PS_END
+
 ::SWX_PS_BEGIN WINGET_UPDATER
 $ind = ' ' * (Get-Indent)
 $line = ([string][char]0x2500) * 64
