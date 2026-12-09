@@ -5419,8 +5419,9 @@ if ($env:SWX_WG_MODE -eq 'install') {
             }
             Write-Fit ('  ' + $chev + ' Installing ' + $app.Name + ' [' + $app.Id + ']...') 'Cyan'
             $res = Get-WingetResult (Invoke-Tool 'winget' (Get-UpgradeArgs $app))
-            # "Already installed" (0x8A150061) or "no update for this install" (Skip): it was there all along
-            if ($res.Code -eq '0x8A150061' -or $res.Skip) {
+            # "Already installed" (0x8A150061), "a newer version is installed" (0x8A15010E) or "no update for
+            # this install" (Skip): it was there all along
+            if ($res.Code -eq '0x8A150061' -or $res.Code -eq '0x8A15010E' -or $res.Skip) {
                 Write-Fit ('  [-] ' + $app.Name + ' was already installed - winget left it as it is.') 'DarkGray'
                 $installed += $app.Id
                 $already += $app.Name
