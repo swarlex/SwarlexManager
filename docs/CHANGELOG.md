@@ -2,7 +2,7 @@
 
 All notable changes. Downloads: [Releases](https://github.com/swarlex/SwarlexManager/releases).
 
-## Unreleased
+## 1.5.0
 Search in Install Apps, and PC Tools for disk space and sign-in programs.
 
 ### Added
