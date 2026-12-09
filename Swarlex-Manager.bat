@@ -75,7 +75,8 @@ call :CALC_CENTER
 :: -------------------------------------------------------------
 :: 2. PRIVILEGE AND ENVIRONMENT DETECTION
 :: -------------------------------------------------------------
-fltmc >nul 2>&1
+:: By full path: a "fltmc.bat" next to Swarlex must not be able to answer this check
+"%SystemRoot%System32ltmc.exe" >nul 2>&1
 if errorlevel 1 (
     set "IS_ADMIN=0"
     set "ADMIN_TAG=[Standard]"
@@ -5126,9 +5127,11 @@ function Clear-Tree([string]$dir, [datetime]$before, [switch]$Measure) {
                 try {
                     # The size is taken first: changing the attributes makes the file info read the disk again
                     $len = $it.Length
-                    # A read-only file is counted, so it is deleted too
-                    if ($it.Attributes -band [IO.FileAttributes]::ReadOnly) { $it.Attributes = $it.Attributes -band (-bnot [IO.FileAttributes]::ReadOnly) }
-                    [IO.File]::Delete($it.FullName); $sum += $len
+                    # A read-only file is counted, so it is deleted too (the flag goes back if the delete fails)
+                    $ro = [bool]($it.Attributes -band [IO.FileAttributes]::ReadOnly)
+                    if ($ro) { $it.Attributes = $it.Attributes -band (-bnot [IO.FileAttributes]::ReadOnly) }
+                    try { [IO.File]::Delete($it.FullName); $sum += $len }
+                    catch { if ($ro) { try { $it.Attributes = $it.Attributes -bor [IO.FileAttributes]::ReadOnly } catch { } } }
                 } catch { }
             }
         }
@@ -5166,7 +5169,9 @@ function Invoke-Cleanup {
     # Never as administrator. Every folder cleaned here can be written by the user's own non-elevated programs,
     # which could swap a folder for a link while the walk runs and so make an elevated Swarlex delete files
     # anywhere. As the user it can only delete what the user could delete anyway.
-    if ($env:IS_ADMIN -eq '1') {
+    # (asked of Windows too, not only of the batch side's check)
+    $elevated = (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if ($env:IS_ADMIN -eq '1' -or $elevated) {
         Write-Card 'C L E A N U P' 'Free Disk Space' 'Cyan'
         Write-Fit '  [!] Cleanup does not run as administrator - it only cleans your own folders, which needs no admin rights, and running it elevated could be abused to delete files elsewhere.' 'Yellow'
         Write-Fit '  Open Swarlex normally (Settings > [3] Start As Admin: Off) and try again.' 'DarkGray'
@@ -5177,9 +5182,13 @@ function Invoke-Cleanup {
     }
     $now = Get-Date
     $day = $now.AddDays(-1)
+    # The temp folder only when it is the user's own (inside the profile). A TEMP pointed at a shared folder
+    # such as C:\Temp lets other users plant links while the walk runs, so it is not cleaned.
+    $tempDir = (Get-Item -LiteralPath $env:TEMP -Force -ErrorAction SilentlyContinue).FullName
+    $ownTemp = $tempDir -and $tempDir.StartsWith($env:USERPROFILE.TrimEnd('\') + '\', 'OrdinalIgnoreCase')
     # Name, folders, only files older than (temp: a day; caches: everything), note
     $targets = @(
-        @{ Name = 'Temporary files'; Dirs = @($env:TEMP); Before = $day; Note = 'older than a day' }
+        @{ Name = 'Temporary files'; Dirs = $(if ($ownTemp) { @($tempDir) } else { @() }); Before = $day; Note = $(if ($ownTemp) { 'older than a day' } else { 'skipped - TEMP is a shared folder' }) }
         @{ Name = 'Browser caches'; Dirs = (Get-BrowserCaches); Before = $now; Note = 'logins and history are kept' }
         @{ Name = 'Crash dumps and error reports'; Dirs = @((Join-Path $env:LOCALAPPDATA 'CrashDumps'), (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\WER\ReportArchive'), (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\WER\ReportQueue')); Before = $now; Note = '' }
         @{ Name = 'Recycle Bin'; Dirs = @(); Before = $now; Note = 'emptied for good' }
@@ -5228,10 +5237,13 @@ function Invoke-Cleanup {
             $got = 0L
             if ($t.Name -eq 'Recycle Bin') {
                 $beforeSize = Get-RecycleBinSize
-                try { Clear-RecycleBin -Force -ErrorAction Stop }
-                catch {
-                    Write-Fit ('  [x] The Recycle Bin could not be emptied: ' + $_.Exception.Message) 'Red'
-                    Write-Log 'ERROR' ('Cleanup: could not empty the Recycle Bin: ' + $_.Exception.Message)
+                # Clear-RecycleBin reports an error on an empty bin, so an empty one is simply left alone
+                if ($beforeSize -gt 0) {
+                    try { Clear-RecycleBin -Force -ErrorAction Stop }
+                    catch {
+                        Write-Fit ('  [x] The Recycle Bin could not be emptied: ' + $_.Exception.Message) 'Red'
+                        Write-Log 'ERROR' ('Cleanup: could not empty the Recycle Bin: ' + $_.Exception.Message)
+                    }
                 }
                 $got = [Math]::Max(0L, $beforeSize - (Get-RecycleBinSize))
             } else {
