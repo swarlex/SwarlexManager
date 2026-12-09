@@ -938,12 +938,15 @@ goto MAIN_MENU
 :: -------------------------------------------------------------
 :ROUTE_APP_INSTALL
 set "SWX_WG_MODE=install"
-set "WG_MSG=Loading the app list..."
+:: The same card the PowerShell side draws, so nothing jumps when it takes over (62 columns inside)
+set "WG_COL=!C_GREEN!"
+set "WG_TITLE=                   I N S T A L L   A P P S                    "
 goto ROUTE_WINGET
 
 :ROUTE_APP_UPDATER
 set "SWX_WG_MODE=update"
-set "WG_MSG=Checking for available application updates via Winget..."
+set "WG_COL=!C_CYAN!"
+set "WG_TITLE=                    A P P   U P D A T E R                     "
 
 :ROUTE_WINGET
 call :CALC_CENTER
@@ -965,7 +968,12 @@ if errorlevel 1 (
 cls
 echo.
 echo.
-call :SPINNER_STEP "!WG_MSG!"
+echo !INDENT!!WG_COL!╭──────────────────────────────────────────────────────────────╮!C_RESET!
+echo !INDENT!!WG_COL!│!C_WHITE!!WG_TITLE!!WG_COL!│!C_RESET!
+echo !INDENT!!WG_COL!│!C_GRAY!               Windows Package Manager (Winget)               !WG_COL!│!C_RESET!
+echo !INDENT!!WG_COL!╰──────────────────────────────────────────────────────────────╯!C_RESET!
+echo.
+:: PowerShell's spinner ("Checking installed apps... 3s") appears here while winget runs
 call :RUN_PS WINGET_UPDATER
 if "!errorlevel!"=="42" goto SWX_QUIT
 goto MAIN_MENU
