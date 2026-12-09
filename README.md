@@ -4,7 +4,7 @@
 
 <br>
 
-**Install, update, repair and back up Vencord, Spicetify and Millennium from one double-click script.**
+**Vencord, Spicetify and Millennium - installed, updated, repaired and backed up - plus your apps and PC, from one double-click script.**
 
 [![Latest release](https://img.shields.io/github/v/release/swarlex/SwarlexManager?label=release&color=3fb950&cacheSeconds=600)](https://github.com/swarlex/SwarlexManager/releases/latest)
 [![License: GPL v3](https://img.shields.io/badge/license-GPL--3.0-blue.svg)](LICENSE)
@@ -14,7 +14,7 @@
 
 <sub>Single file · no installer · no admin rights · updates itself</sub>
 
-[Quick start](#quick-start) · [Screenshots](#screenshots) · [Features](#features) · [FAQ](#faq) · [Changelog](docs/CHANGELOG.md)
+[Quick start](#quick-start) · [Screenshots](#screenshots) · [Features](#features) · [FAQ](#faq) · [Türkçe](#türkçe) · [Changelog](docs/CHANGELOG.md)
 
 <br>
 
@@ -24,9 +24,10 @@
 
 <br>
 
-Swarlex Manager is a menu-driven console tool for the mods you run on Discord, Spotify and Steam. It is one
-`.bat` file: everything else is downloaded from the official sources when it is first needed, and Swarlex
-keeps itself up to date from this repository.
+Swarlex Manager is a menu-driven console tool for the mods you run on Discord, Spotify and Steam - and for
+the apps around them: it installs and updates them through `winget`, frees disk space and manages what
+starts with Windows. It is one `.bat` file: everything else is downloaded from the official sources when it
+is first needed, and Swarlex keeps itself up to date from this repository.
 
 <p align="center"><img src="docs/features.svg" alt="Patch every Discord, Plugin Hub, Update Guard, Verified Millennium, One-click Repair, Snapshots and Undo" width="100%"></p>
 
@@ -78,6 +79,17 @@ When a Discord, Spotify or Steam update breaks a mod later, open **[7] Repair** 
 - Add-on manager: plugins on or off, pick a theme, delete add-ons (to the Recycle Bin).
 - Web cache cleaning and an uninstall that keeps your themes, plugins and settings.
 
+**Apps & PC tools**
+- **App Updater** upgrades every app with a pending `winget` update. Installers that need administrator
+  rights can be retried elevated with one Windows prompt.
+- **Install Apps** sets up common apps in one go - 7-Zip, WinRAR, VLC, Chrome, Firefox, Brave, Discord,
+  Spotify, Steam, Notepad++, VS Code, Everything, ShareX, OBS Studio, qBittorrent, PowerToys - or **[S]**
+  searches winget for any other app. Installed apps are marked and never reinstalled or upgraded by accident.
+- **Cleanup** (*PC Tools*) shows how much space temp files, browser caches, crash reports and the Recycle
+  Bin take, and frees what you pick. Recent temp files and anything in use are left alone.
+- **Startup Apps** (*PC Tools*) switches sign-in programs on or off the same way Task Manager does - nothing
+  is deleted.
+
 **Repair, backups and the rest**
 
 <p align="center"><img src="docs/repair.svg" alt="One-click Repair" width="660"></p>
@@ -88,8 +100,6 @@ When a Discord, Spotify or Steam update breaks a mod later, open **[7] Repair** 
   and restoring makes it active again - on this PC or a new one.
 - **Safety snapshots** are taken before every update; *Backup > Undo Last Update* rolls back, Vencord
   source included.
-- **App Updater** upgrades every app with a pending `winget` update.
-- **Install Apps** sets up common apps (7-Zip, WinRAR, VLC, browsers and more) from `winget` in one go.
 - Self-update, action history, a detailed log and *System Info* for bug reports.
 
 ## FAQ
@@ -221,7 +231,33 @@ Everything here can be undone from inside Swarlex:
   `%LOCALAPPDATA%\Spotify\Update` with a locked file (*Update Guard* again unlocks it).
 - **Steam** - Millennium adds `wsock32.dll`, `millennium\bin` and `millennium\lib` to the Steam folder
   (*Steam > Uninstall* removes them and keeps your add-ons).
+- **Startup Apps** - switching a program off writes the same on/off value Task Manager writes, under
+  `...\Explorer\StartupApproved` (switching it on again restores it).
+- **Cleanup** deletes for good only what you pick and confirm; it cannot be undone.
 </details>
+
+## Türkçe
+
+**Swarlex Manager**, Discord, Spotify ve Steam modlarınızı (Vencord, Spicetify, Millennium) tek bir
+`.bat` dosyasından kurar, günceller, onarır ve yedekler. Ayrıca uygulamalarınızı `winget` ile kurar ve
+günceller, disk alanı açar ve Windows ile başlayan programları yönetir.
+
+**Hızlı başlangıç**
+
+1. **[`Swarlex-Manager.bat` dosyasını indirin](https://github.com/swarlex/SwarlexManager/releases/latest/download/Swarlex-Manager.bat)**
+   ve kendine ait bir klasöre koyun (örneğin `Belgeler\Swarlex`).
+2. **Çift tıklayın.** SmartScreen uyarırsa *Ek bilgi > Yine de çalıştır*'ı seçin.
+3. **Uygulamanızı seçin:** `1` Discord, `2` Spotify, `3` Steam; ardından modu kurmak için yine `1`.
+
+Bir Discord, Spotify veya Steam güncellemesi modu bozarsa **[7] Repair**'i açıp Enter'a basın.
+
+**Menüler:** `4` App Updater (yüklü uygulamaları günceller) · `5` Install Apps (7-Zip, WinRAR, VLC ve
+fazlasını kurar, `S` ile winget'te arar) · `6` Backup (yedekle / geri yükle) · `7` Repair · `8` Settings ·
+`9` PC Tools (temizlik ve başlangıç uygulamaları).
+
+**Güvenli mi?** Swarlex düz metin bir betiktir; çalıştırmadan önce her satırını okuyabilirsiniz. Yalnızca
+resmi kaynaklardan indirir ve kendi güncellemelerini, bu depodaki imzalı sürümlerle doğrular. Discord,
+Spotify veya Steam giriş bilgilerinize hiçbir zaman dokunmaz. Arayüz şimdilik İngilizcedir.
 
 ## Contributing
 
