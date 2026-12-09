@@ -5105,20 +5105,32 @@ function Clear-Tree([string]$dir, [datetime]$before, [switch]$Measure) {
     # A folder that is itself a link (a cache folder pointed somewhere else) is not cleaned at all
     $self = Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
     if (-not $self -or ($self.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return 0L }
+    # Swarlex's own folder (run from inside a zip, Windows unpacks it to %TEMP%) is never touched
+    $selfDir = if ($env:SWX_SELF) { [IO.Path]::GetDirectoryName($env:SWX_SELF) } else { '' }
+    if ($selfDir -and $dir.TrimEnd('\') -ieq $selfDir.TrimEnd('\')) { return 0L }
     $items = @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)
     foreach ($it in $items) {
-        if ($it.Attributes -band [IO.FileAttributes]::ReparsePoint) {
-            if (-not $Measure) { try { if ($it.PSIsContainer) { [IO.Directory]::Delete($it.FullName, $false) } else { [IO.File]::Delete($it.FullName) } } catch { } }
-            continue
-        }
+        # Links and other reparse points (junctions, symlinks, an app's socket file) are left alone entirely
+        if ($it.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        # Old means both created and last changed before the cutoff: files unpacked from a zip or an
+        # installer keep their original, old change date although they arrived a minute ago
+        $old = $it.CreationTime -lt $before -and $it.LastWriteTime -lt $before
         if ($it.PSIsContainer) {
             $sum += Clear-Tree $it.FullName $before -Measure:$Measure
-            if (-not $Measure -and $it.LastWriteTime -lt $before) {
+            if (-not $Measure -and $old) {
                 try { if (@(Get-ChildItem -LiteralPath $it.FullName -Force -ErrorAction Stop).Count -eq 0) { [IO.Directory]::Delete($it.FullName, $false) } } catch { }
             }
-        } elseif ($it.LastWriteTime -lt $before) {
+        } elseif ($old -and $it.FullName -ine $env:SWX_SELF) {
             if ($Measure) { $sum += $it.Length }
-            else { try { [IO.File]::Delete($it.FullName); $sum += $it.Length } catch { } }
+            else {
+                try {
+                    # The size is taken first: changing the attributes makes the file info read the disk again
+                    $len = $it.Length
+                    # A read-only file is counted, so it is deleted too
+                    if ($it.Attributes -band [IO.FileAttributes]::ReadOnly) { $it.Attributes = $it.Attributes -band (-bnot [IO.FileAttributes]::ReadOnly) }
+                    [IO.File]::Delete($it.FullName); $sum += $len
+                } catch { }
+            }
         }
     }
     return $sum
@@ -5215,8 +5227,12 @@ function Invoke-Cleanup {
             $t = $targets[$k]
             $got = 0L
             if ($t.Name -eq 'Recycle Bin') {
-                $beforeSize = $t.Size
-                try { Clear-RecycleBin -Force -ErrorAction Stop } catch { }
+                $beforeSize = Get-RecycleBinSize
+                try { Clear-RecycleBin -Force -ErrorAction Stop }
+                catch {
+                    Write-Fit ('  [x] The Recycle Bin could not be emptied: ' + $_.Exception.Message) 'Red'
+                    Write-Log 'ERROR' ('Cleanup: could not empty the Recycle Bin: ' + $_.Exception.Message)
+                }
                 $got = [Math]::Max(0L, $beforeSize - (Get-RecycleBinSize))
             } else {
                 foreach ($d in $t.Dirs) { if (Test-Path -LiteralPath $d) { $got += Clear-Tree $d $t.Before } }
@@ -5256,14 +5272,19 @@ function Get-StartupEntries {
         @{ Dir = [Environment]::GetFolderPath('CommonStartup'); Hive = 'HKLM'; Scope = 'All users' }
     )
     foreach ($f in $folders) {
-        foreach ($file in @(Get-ChildItem -LiteralPath $f.Dir -File -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' })) {
+        # A Startup folder removed by a clean-up tool comes back as an empty path
+        if (-not $f.Dir) { continue }
+        # -Force: Windows also runs hidden shortcuts at sign-in
+        foreach ($file in @(Get-ChildItem -LiteralPath $f.Dir -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' })) {
             $list += [pscustomobject]@{ Name = $file.BaseName; Command = $file.FullName; Scope = $f.Scope; Hive = $f.Hive; ApprovedKey = ($f.Hive + ':\' + $approvedRoot + '\StartupFolder'); ValueName = $file.Name }
         }
     }
     foreach ($e in $list) {
         # No entry, or an even first byte (2, 6): on. An odd first byte (3, 7): switched off.
+        # GetValue reads the name literally (Get-ItemProperty -Name treats [ ] * ? in a name as wildcards)
         $v = $null
-        try { $v = (Get-ItemProperty -LiteralPath $e.ApprovedKey -Name $e.ValueName -ErrorAction Stop).($e.ValueName) } catch { }
+        $ak = Get-Item -LiteralPath $e.ApprovedKey -ErrorAction SilentlyContinue
+        if ($ak) { $v = $ak.GetValue($e.ValueName) }
         $e | Add-Member -NotePropertyName Enabled -NotePropertyValue (-not ($v -is [byte[]] -and $v.Length -gt 0 -and ($v[0] -band 1)))
     }
     return ,@($list | Sort-Object Name)
@@ -5704,6 +5725,10 @@ function Search-Winget([string]$query) {
     for ($i = $dash + 1; $i -lt $lines.Count; $i++) {
         $l = $lines[$i]
         if ($l.Length -le $starts[2]) { continue }
+        # winget lines columns up by screen width; with wide (CJK) characters a column start can shift. A
+        # row whose columns are not separated by spaces at the header's positions is skipped - otherwise an
+        # id could be cut short into a different package's id.
+        if ($l[$starts[1] - 1] -ne ' ' -or $l[$starts[2] - 1] -ne ' ') { continue }
         $name = $l.Substring(0, $starts[1]).Trim()
         $id = $l.Substring($starts[1], $starts[2] - $starts[1]).Trim()
         $ver = (($l.Substring($starts[2]) -split '\s+') | Where-Object { $_ })[0]
@@ -5722,7 +5747,7 @@ function Select-FromSearch {
     $q = "$([Console]::ReadLine())".Trim()
     if (-not $q) { return @{ Apps = @(); Note = $null } }
     # Letters, digits, spaces and . + - only: the query goes onto winget's command line in quotes
-    if ($q -notmatch '^[\w .+-]{2,40}$') {
+    if ($q -notmatch '^[\w .+-]{2,40}$' -or $q.StartsWith('-')) {
         return @{ Apps = @(); Note = '[!] Search with 2-40 letters, digits, spaces, dots, + or -.' }
     }
     Write-CardHeader ('Search: ' + $q)
