@@ -5110,6 +5110,7 @@ function Get-WingetResult([int]$code) {
         '0x8A15010B' = @($true, 'Windows restarts to finish', 'restart')
         '0x8A15010E' = @($true, 'a newer version is already installed')
         '0x8A150061' = @($true, 'it was already installed')
+        '0x8A150002' = @($false, 'this winget is too old - update "App Installer" from the Microsoft Store')
         '0x8A150014' = @($false, 'winget no longer finds this app')
         '0x8A15002B' = @($false, 'winget has no update for this install - the app updates itself', 'skip')
         '0x8A150049' = @($false, 'its installer failed - this usually needs administrator rights', 'admin')
@@ -5226,8 +5227,9 @@ function Get-WingetListLines([switch]$Installed) {
             }
         }
         if ($live -and $i -gt 0) { Write-Host ("`r" + (' ' * ($ind.Length + 40)) + "`r") -NoNewline }
-        # "winget list" ends with 0 when it worked; anything else means what is installed is unknown
-        if ($Installed -and $p.ExitCode -ne 0) { Write-Log 'ERROR' ('winget list failed with exit code ' + ('0x{0:X8}' -f ([int64]$p.ExitCode -band 0xFFFFFFFFL))); return $null }
+        # "winget list" ends with 0 when it worked, or 0x8A150014 when none of the installed apps come from
+        # winget (a valid, empty answer); anything else means what is installed is unknown
+        if ($Installed -and $p.ExitCode -ne 0 -and $p.ExitCode -ne 0x8A150014) { Write-Log 'ERROR' ('winget list failed with exit code ' + ('0x{0:X8}' -f ([int64]$p.ExitCode -band 0xFFFFFFFFL))); return $null }
         $text = ''
         if (Test-Path -LiteralPath $out) { $text = [IO.File]::ReadAllText($out, [Text.Encoding]::UTF8) }
         return ,@($text -split "`r?`n")
@@ -5374,7 +5376,7 @@ if ($env:SWX_WG_MODE -eq 'install') {
             Write-Host $desc -ForegroundColor DarkGray
         }
         Write-Host ''
-        if ($listFailed) { Write-Fit '  [!] Could not check what is installed - winget did not start (see swarlex.log).' 'Yellow'; Write-Host '' }
+        if ($listFailed) { Write-Fit '  [!] winget could not list the installed apps (see swarlex.log) - installing still works.' 'Yellow'; Write-Host '' }
         if ($statusMsg) { Write-Fit ('  ' + $statusMsg) $statusColor; Write-Host ''; $statusMsg = $null }
         Write-Host ($ind + '  Installing accepts the app''s own licence (WinRAR is a trial).') -ForegroundColor DarkGray
         Write-Host ''
@@ -5417,18 +5419,18 @@ if ($env:SWX_WG_MODE -eq 'install') {
             }
             Write-Fit ('  ' + $chev + ' Installing ' + $app.Name + ' [' + $app.Id + ']...') 'Cyan'
             $res = Get-WingetResult (Invoke-Tool 'winget' (Get-UpgradeArgs $app))
-            if ($res.Ok) {
+            # "Already installed" (0x8A150061) or "no update for this install" (Skip): it was there all along
+            if ($res.Code -eq '0x8A150061' -or $res.Skip) {
+                Write-Fit ('  [-] ' + $app.Name + ' was already installed - winget left it as it is.') 'DarkGray'
+                $installed += $app.Id
+                $already += $app.Name
+            } elseif ($res.Ok) {
                 $msg = '  [+] ' + $app.Name + ' installed'
                 if ($res.Note) { $msg += ' (' + $res.Note + ')' }
                 Write-Fit $msg 'Green'
                 Write-History 'Install App' ($app.Name + ' [' + $app.Id + ']')
                 $installed += $app.Id
                 $done += $app.Name
-            } elseif ($res.Skip) {
-                # winget finds it installed in a way the list above did not show (another installer or scope)
-                Write-Fit ('  [-] ' + $app.Name + ' is already installed - ' + $res.Note) 'DarkGray'
-                $installed += $app.Id
-                $already += $app.Name
             } else {
                 Write-Fit ('  [x] ' + $app.Name + ' was not installed:') 'Red'
                 Write-Fit ('      ' + $res.Note) 'DarkGray'
