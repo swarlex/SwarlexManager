@@ -5212,8 +5212,10 @@ function Invoke-ElevatedRetry($apps) {
 # installed) - and returns its output lines. It can take a while - winget refreshes its catalogue first -
 # so a spinner with the elapsed seconds shows that it is working. The output goes to files, read as UTF-8,
 # rather than a pipe, so the spinner can run meanwhile.
-function Get-WingetListLines([switch]$Installed) {
-    $wgArgs = if ($Installed) { 'list --source winget' } else { 'upgrade' }
+function Get-WingetListLines([switch]$Installed, [string]$Search) {
+    # A search query reaches winget only after Select-FromSearch checked it (letters, digits, spaces, . + -)
+    $wgArgs = if ($Search) { 'search --source winget --count 25 "' + $Search + '"' } elseif ($Installed) { 'list --source winget' } else { 'upgrade' }
+    $strict = $Installed -or [bool]$Search
     $exe = @(Get-Command winget.exe -CommandType Application -ErrorAction SilentlyContinue)[0]
     if (-not $exe) { Write-Log 'ERROR' 'winget.exe was not found'; return $null }
     $id = [guid]::NewGuid().ToString('N')
@@ -5230,14 +5232,14 @@ function Get-WingetListLines([switch]$Installed) {
         $i = 0
         while (-not $p.WaitForExit(150)) {
             if ($live) {
-                Write-Host ("`r" + $ind + '  ' + $frames[$i % $frames.Count] + ' ' + $(if ($Installed) { 'Checking installed apps... ' } else { 'Scanning for updates... ' }) + [int]$sw.Elapsed.TotalSeconds + 's   ') -ForegroundColor DarkGray -NoNewline
+                Write-Host ("`r" + $ind + '  ' + $frames[$i % $frames.Count] + ' ' + $(if ($Search) { 'Searching winget... ' } elseif ($Installed) { 'Checking installed apps... ' } else { 'Scanning for updates... ' }) + [int]$sw.Elapsed.TotalSeconds + 's   ') -ForegroundColor DarkGray -NoNewline
                 $i++
             }
         }
         if ($live -and $i -gt 0) { Write-Host ("`r" + (' ' * ($ind.Length + 40)) + "`r") -NoNewline }
         # "winget list" ends with 0 when it worked, or 0x8A150014 when none of the installed apps come from
         # winget (a valid, empty answer); anything else means what is installed is unknown
-        if ($Installed -and $p.ExitCode -ne 0 -and $p.ExitCode -ne 0x8A150014) { Write-Log 'ERROR' ('winget list failed with exit code ' + ('0x{0:X8}' -f ([int64]$p.ExitCode -band 0xFFFFFFFFL))); return $null }
+        if ($strict -and $p.ExitCode -ne 0 -and $p.ExitCode -ne 0x8A150014) { Write-Log 'ERROR' (('winget ' + $wgArgs.Split(' ')[0] + ' failed with exit code ') + ('0x{0:X8}' -f ([int64]$p.ExitCode -band 0xFFFFFFFFL))); return $null }
         $text = ''
         if (Test-Path -LiteralPath $out) { $text = [IO.File]::ReadAllText($out, [Text.Encoding]::UTF8) }
         return ,@($text -split "`r?`n")
@@ -5354,6 +5356,82 @@ function Write-CardHeader([string]$sub) {
     Write-Host ''
 }
 
+# "1", "1,3", "2-5" -> 0-based indices into a list of $count. At most 3 digits and ranges clamped to the
+# list, so a huge number neither crashes nor hangs the screen.
+function ConvertTo-Selection([string]$text, [int]$count) {
+    $sel = @()
+    foreach ($tok in ($text -split '[,\s]+')) {
+        if ($tok -match '^(\d{1,3})-(\d{1,3})$') { for ($k = [Math]::Max(1, [int]$Matches[1]); $k -le [Math]::Min([int]$Matches[2], $count); $k++) { $sel += ($k - 1) } }
+        elseif ($tok -match '^\d{1,3}$' -and [int]$tok -ge 1 -and [int]$tok -le $count) { $sel += ([int]$tok - 1) }
+    }
+    return ,@($sel | Select-Object -Unique)
+}
+
+# Searches the winget source; returns apps ready to install, an empty list for no match, $null when
+# winget could not run. Only whole ids are kept (an id winget shortened with an ellipsis cannot be installed).
+function Search-Winget([string]$query) {
+    $lines = Get-WingetListLines -Search $query
+    if ($null -eq $lines) { return $null }
+    $dash = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^-{10,}') { $dash = $i; break } }
+    if ($dash -lt 1) { return ,@() }
+    # Columns from where the header's words start, whatever language winget prints them in
+    $header = ($lines[$dash - 1] -split "`r")[-1]
+    $starts = @([regex]::Matches($header, '(?<=^|\s)\S') | ForEach-Object { $_.Index })
+    if ($starts.Count -lt 3) { return ,@() }
+    $found = @()
+    for ($i = $dash + 1; $i -lt $lines.Count; $i++) {
+        $l = $lines[$i]
+        if ($l.Length -le $starts[2]) { continue }
+        $name = $l.Substring(0, $starts[1]).Trim()
+        $id = $l.Substring($starts[1], $starts[2] - $starts[1]).Trim()
+        $ver = (($l.Substring($starts[2]) -split '\s+') | Where-Object { $_ })[0]
+        if ($name -and $id -match '^[\w][\w.+-]*$') {
+            $found += [pscustomobject]@{ Name = $name; Id = $id; Version = $ver; Source = 'winget'; Verb = 'install'; Available = '' }
+        }
+    }
+    return ,$found
+}
+
+# [S] in Install Apps: asks for a name, shows what winget finds, returns the apps picked (none = back)
+function Select-FromSearch {
+    Write-Host ''
+    Write-Host ($ind + '  ' + $chev + ' ') -ForegroundColor Green -NoNewline
+    Write-Host 'Search winget for (e.g. telegram): ' -ForegroundColor White -NoNewline
+    $q = "$([Console]::ReadLine())".Trim()
+    if (-not $q) { return @{ Apps = @(); Note = $null } }
+    # Letters, digits, spaces and . + - only: the query goes onto winget's command line in quotes
+    if ($q -notmatch '^[\w .+-]{2,40}$') {
+        return @{ Apps = @(); Note = '[!] Search with 2-40 letters, digits, spaces, dots, + or -.' }
+    }
+    Write-CardHeader ('Search: ' + $q)
+    $results = Search-Winget $q
+
+    if ($null -eq $results) { return @{ Apps = @(); Note = '[x] winget could not search (see swarlex.log).' } }
+    if ($results.Count -eq 0) { return @{ Apps = @(); Note = '[-] winget found nothing for "' + $q + '".' } }
+    Write-CardHeader ('Search: ' + $q)
+    Write-Host ($ind + $line) -ForegroundColor DarkGray
+    Write-Host ''
+    for ($i = 0; $i -lt $results.Count; $i++) {
+        $r = $results[$i]
+        $nm = if ($r.Name.Length -gt 22) { $r.Name.Substring(0, 21) + '~' } else { $r.Name }
+        $idt = if ($r.Id.Length -gt 33) { $r.Id.Substring(0, 32) + '~' } else { $r.Id }
+        Write-Host ($ind + '  ') -NoNewline
+        Write-Host ('[' + ($i + 1) + ']').PadRight(5) -ForegroundColor Cyan -NoNewline
+        Write-Host $nm.PadRight(23) -ForegroundColor $(if ($installed -contains $r.Id) { 'Green' } else { 'White' }) -NoNewline
+        Write-Host $idt -ForegroundColor DarkGray
+    }
+    Write-Host ''
+    Write-Fit '  Green = already installed. Apps here come from the winget community source - pick the publisher you expect.' 'DarkGray'
+    Write-Host ''
+    Write-Host ($ind + $line) -ForegroundColor DarkGray
+    Write-Host ''
+    Write-Host ($ind + '  ' + $chev + ' ') -ForegroundColor Green -NoNewline
+    Write-Host 'Install which (e.g. 1 or 1,3), Enter = back: ' -ForegroundColor White -NoNewline
+    $pick = "$([Console]::ReadLine())".Trim()
+    return @{ Apps = @(ConvertTo-Selection $pick $results.Count | ForEach-Object { $results[$_] }); Note = $null }
+}
+
 if ($env:SWX_WG_MODE -eq 'install') {
     $installed = $null
     $listFailed = $false
@@ -5388,6 +5466,7 @@ if ($env:SWX_WG_MODE -eq 'install') {
         if ($statusMsg) { Write-Fit ('  ' + $statusMsg) $statusColor; Write-Host ''; $statusMsg = $null }
         Write-Host ($ind + '  Installing accepts the app''s own licence (WinRAR is a trial).') -ForegroundColor DarkGray
         Write-Host ''
+        Write-Host ($ind + '  [S]  Search               Find any other app in winget') -ForegroundColor White
         Write-Host ($ind + '  [R]  Refresh              Check what is installed again') -ForegroundColor White
         Write-Host ''
         Write-Host ($ind + '  [0]  Back                 Return to Main Menu') -ForegroundColor White
@@ -5402,23 +5481,26 @@ if ($env:SWX_WG_MODE -eq 'install') {
         if (-not $in -or $in -eq '0' -or $in -ieq 'b' -or $in -ieq 'back' -or $in -ieq 'q' -or $in -ieq 'exit') { break }
         if ($in -ieq 'r' -or $in -ieq 'refresh') { $installed = $null; Write-CardHeader 'Windows Package Manager (Winget)'; continue }
 
-        $sel = @()
-        foreach ($tok in ($in -split '[,\s]+')) {
-            # At most 3 digits and ranges clamped to the list: a huge number must not crash or hang the screen
-            if ($tok -match '^(\d{1,3})-(\d{1,3})$') { for ($k = [Math]::Max(1, [int]$Matches[1]); $k -le [Math]::Min([int]$Matches[2], $catalogue.Count); $k++) { $sel += ($k - 1) } }
-            elseif ($tok -match '^\d{1,3}$' -and [int]$tok -ge 1 -and [int]$tok -le $catalogue.Count) { $sel += ([int]$tok - 1) }
+        $apps = @()
+        if ($in -ieq 's' -or $in -ieq 'search') {
+            $found = Select-FromSearch
+            $apps = @($found.Apps)
+            if ($found.Note) { $statusMsg = $found.Note; $statusColor = 'Yellow' }
+            if ($apps.Count -eq 0) { continue }
+        } else {
+            foreach ($idx in (ConvertTo-Selection $in $catalogue.Count)) {
+                $c = $catalogue[$idx]
+                $apps += [pscustomobject]@{ Name = $c[0]; Id = $c[1]; Source = 'winget'; Verb = 'install'; Available = '' }
+            }
+            if ($apps.Count -eq 0) { $statusMsg = '[!] Invalid selection. Enter a number, a list (1,3), a range (2-5) or S to search.'; $statusColor = 'Yellow'; continue }
         }
-        $sel = @($sel | Select-Object -Unique)
-        if ($sel.Count -eq 0) { $statusMsg = '[!] Invalid selection. Enter a number, a list (1,3) or a range (2-5).'; $statusColor = 'Yellow'; continue }
 
         Write-CardHeader 'Installing Applications'
         Write-Host ($ind + $line) -ForegroundColor DarkGray
         Write-Host ''
         $script:SourceWarned = $false
         $done = @(); $failed = @(); $already = @(); $needAdmin = @()
-        foreach ($idx in $sel) {
-            $c = $catalogue[$idx]
-            $app = [pscustomobject]@{ Name = $c[0]; Id = $c[1]; Source = 'winget'; Verb = 'install'; Available = '' }
+        foreach ($app in $apps) {
             if ($installed -contains $app.Id) {
                 Write-Fit ('  [-] ' + $app.Name + ' is already installed - [4] App Updater keeps it up to date.') 'DarkGray'
                 $already += $app.Name
