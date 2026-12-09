@@ -2,6 +2,19 @@
 
 All notable changes. Downloads: [Releases](https://github.com/swarlex/SwarlexManager/releases).
 
+## 1.5.0
+Search in Install Apps, and PC Tools for disk space and sign-in programs.
+
+### Added
+- *Install Apps > [S] Search* finds any app in the winget source by name and installs the ones you pick.
+- *[9] PC Tools > Cleanup* shows how much space temp files (older than a day), browser caches (Chrome,
+  Edge, Brave, Opera, Vivaldi, Firefox), crash dumps and error reports, and the Recycle Bin take, and
+  frees what you pick after one confirmation. Files in use are skipped and links are never followed. It
+  only runs without administrator rights: it cleans your own folders, and elevated it could be tricked
+  into deleting files elsewhere.
+- *[9] PC Tools > Startup Apps* lists the programs that start at sign-in and switches them on or off the
+  way Task Manager does - nothing is deleted. Programs set for all users need Swarlex as administrator.
+
 ## 1.4.0
 A new *Install Apps* menu, and a main menu that only shows what needs you.
 

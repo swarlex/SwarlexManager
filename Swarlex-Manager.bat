@@ -18,7 +18,7 @@ chcp 65001 >nul <nul
 set "SWX_SELF=%~f0"
 set "SWX_SELF_NAME=%~nx0"
 :: Bump SWX_VERSION for every release; the release workflow refuses a tag that does not match it
-set "SWX_VERSION=1.4.0"
+set "SWX_VERSION=1.5.0"
 set "SWX_REPO=swarlex/SwarlexManager"
 set "SWX_BASE_PATH=%PATH%"
 set "GIT_TERMINAL_PROMPT=0"
@@ -75,7 +75,8 @@ call :CALC_CENTER
 :: -------------------------------------------------------------
 :: 2. PRIVILEGE AND ENVIRONMENT DETECTION
 :: -------------------------------------------------------------
-fltmc >nul 2>&1
+:: By full path: a "fltmc.bat" next to Swarlex must not be able to answer this check
+"%SystemRoot%\System32\fltmc.exe" >nul 2>&1
 if errorlevel 1 (
     set "IS_ADMIN=0"
     set "ADMIN_TAG=[Standard]"
@@ -905,13 +906,14 @@ if defined SWX_UPD (
 ) else (
     echo !INDENT!  !C_WHITE![!C_YELLOW!8!C_WHITE!]  !C_YELLOW!Settings!C_WHITE!       Preferences, Admin Mode ^& Logs!C_RESET!
 )
+echo !INDENT!  !C_WHITE![!C_BLUE!9!C_WHITE!]  !C_BLUE!PC Tools!C_WHITE!       Cleanup ^& Startup Apps!C_RESET!
 echo.
 echo !INDENT!  !C_WHITE![!C_GRAY!0!C_WHITE!]  !C_GRAY!Exit!C_RESET!
 echo.
 echo !INDENT!!C_GRAY!────────────────────────────────────────────────────────────────!C_RESET!
 echo.
 set "MAIN_CHOICE="
-set /p "MAIN_CHOICE=!PROMPT_INDENT!!C_CYAN!›!C_WHITE! Select an option [0-8]: !C_RESET!"
+set /p "MAIN_CHOICE=!PROMPT_INDENT!!C_CYAN!›!C_WHITE! Select an option [0-9]: !C_RESET!"
 if not defined MAIN_CHOICE (
     call :NO_INPUT || goto EXIT_SCRIPT
     goto MAIN_MENU
@@ -926,12 +928,53 @@ if "!MAIN_CHOICE!"=="5" goto ROUTE_APP_INSTALL
 if "!MAIN_CHOICE!"=="6" goto MENU_BACKUP
 if "!MAIN_CHOICE!"=="7" goto ACTION_REPAIR
 if "!MAIN_CHOICE!"=="8" goto MENU_SETTINGS
+if "!MAIN_CHOICE!"=="9" goto MENU_PCTOOLS
 if "!MAIN_CHOICE!"=="0" goto EXIT_SCRIPT
 if /i "!MAIN_CHOICE!"=="q" goto EXIT_SCRIPT
 if /i "!MAIN_CHOICE!"=="exit" goto EXIT_SCRIPT
 
 goto MAIN_MENU
 
+
+:: -------------------------------------------------------------
+:: 4C. PC TOOLS - CLEANUP AND STARTUP APPS
+:: -------------------------------------------------------------
+:MENU_PCTOOLS
+call :CALC_CENTER
+cls
+echo.
+echo.
+echo !INDENT!!C_BLUE!╭──────────────────────────────────────────────────────────────╮!C_RESET!
+echo !INDENT!!C_BLUE!│!C_WHITE!                        P C   T O O L S                       !C_BLUE!│!C_RESET!
+echo !INDENT!!C_BLUE!╰──────────────────────────────────────────────────────────────╯!C_RESET!
+echo.
+echo !INDENT!!C_GRAY!────────────────────────────────────────────────────────────────!C_RESET!
+echo.
+echo !INDENT!  !C_WHITE![!C_CYAN!1!C_WHITE!]  !C_CYAN!Cleanup!C_WHITE!             Temp Files, Recycle Bin ^& Caches!C_RESET!
+echo !INDENT!  !C_WHITE![!C_CYAN!2!C_WHITE!]  !C_CYAN!Startup Apps!C_WHITE!        Turn Sign-In Programs On / Off!C_RESET!
+echo.
+echo !INDENT!  !C_WHITE![!C_GRAY!0!C_WHITE!]  !C_GRAY!Back!C_WHITE!                Return to Main Menu!C_RESET!
+echo.
+echo !INDENT!!C_GRAY!────────────────────────────────────────────────────────────────!C_RESET!
+echo.
+set "PT_CHOICE="
+set /p "PT_CHOICE=!PROMPT_INDENT!!C_BLUE!›!C_WHITE! Select an option [0-2]: !C_RESET!"
+if not defined PT_CHOICE (
+    call :NO_INPUT || goto EXIT_SCRIPT
+    goto MENU_PCTOOLS
+)
+set "NO_INPUT_COUNT=0"
+set "PT_CHOICE=!PT_CHOICE: =!"
+set "SWX_TOOL="
+if "!PT_CHOICE!"=="1" set "SWX_TOOL=cleanup"
+if "!PT_CHOICE!"=="2" set "SWX_TOOL=startup"
+if defined SWX_TOOL (
+    call :RUN_PS PCTOOLS
+    goto MENU_PCTOOLS
+)
+if "!PT_CHOICE!"=="0" goto MAIN_MENU
+if /i "!PT_CHOICE!"=="b" goto MAIN_MENU
+goto MENU_PCTOOLS
 
 :: -------------------------------------------------------------
 :: 4B. APPLICATION UPDATER (WINGET)
@@ -5005,6 +5048,326 @@ if ($script:fixable -eq 0 -and $script:manual -eq 0) {
 }
 exit ([Math]::Min($script:fixable, 98))
 ::SWX_PS_END
+::SWX_PS_BEGIN PCTOOLS
+# PC Tools (main menu [9]). SWX_TOOL = cleanup: frees space from temp files, the Recycle Bin, browser
+# caches and crash reports. SWX_TOOL = startup: turns sign-in programs on or off the way Task Manager does.
+$ind = ' ' * (Get-Indent)
+$line = ([string][char]0x2500) * 64
+$bar = ([string][char]0x2500) * 62
+$chev = [char]0x203A
+
+function Format-Center([string]$text, [int]$width = 62) {
+    $p = $width - $text.Length
+    if ($p -lt 0) { return $text.Substring(0, $width) }
+    return (' ' * [math]::Floor($p / 2)) + $text + (' ' * ($p - [math]::Floor($p / 2)))
+}
+function Write-Card([string]$title, [string]$sub, [string]$color) {
+    Clear-Host
+    Write-Host ''
+    Write-Host ''
+    Write-Host ($ind + [char]0x256D + $bar + [char]0x256E) -ForegroundColor $color
+    Write-Host ($ind + [char]0x2502) -ForegroundColor $color -NoNewline
+    Write-Host (Format-Center $title) -ForegroundColor White -NoNewline
+    Write-Host ([char]0x2502) -ForegroundColor $color
+    Write-Host ($ind + [char]0x2502) -ForegroundColor $color -NoNewline
+    Write-Host (Format-Center $sub) -ForegroundColor DarkGray -NoNewline
+    Write-Host ([char]0x2502) -ForegroundColor $color
+    Write-Host ($ind + [char]0x2570 + $bar + [char]0x256F) -ForegroundColor $color
+    Write-Host ''
+}
+function Write-Fit([string]$text, [string]$color) {
+    $lead = $text.Length - $text.TrimStart().Length
+    $parts = Split-Fit $text.Trim() (64 - $lead - 2)
+    Write-Host ($ind + (' ' * $lead) + $parts[0]) -ForegroundColor $color
+    foreach ($p in @($parts | Select-Object -Skip 1)) { Write-Host ($ind + (' ' * ($lead + 2)) + $p) -ForegroundColor $color }
+}
+function Read-Choice([string]$prompt) {
+    Write-Host ($ind + '  ' + $chev + ' ') -ForegroundColor Cyan -NoNewline
+    Write-Host $prompt -ForegroundColor White -NoNewline
+    $r = [Console]::ReadLine()
+    if ($null -eq $r) { return $null }
+    return $r.Trim()
+}
+function ConvertTo-Selection([string]$text, [int]$count) {
+    $sel = @()
+    foreach ($tok in ($text -split '[,\s]+')) {
+        if ($tok -match '^(\d{1,3})-(\d{1,3})$') { for ($k = [Math]::Max(1, [int]$Matches[1]); $k -le [Math]::Min([int]$Matches[2], $count); $k++) { $sel += ($k - 1) } }
+        elseif ($tok -match '^\d{1,3}$' -and [int]$tok -ge 1 -and [int]$tok -le $count) { $sel += ([int]$tok - 1) }
+    }
+    return ,@($sel | Select-Object -Unique)
+}
+
+# ---------------- Cleanup ----------------
+# Walks a folder without ever following a link (junction or symlink) out of it: a link is removed as a
+# link. Only files last changed before $before are deleted - recent temp files may still be in use.
+# Files that are locked are skipped. Returns the bytes deleted, or with -Measure the bytes it would delete.
+function Clear-Tree([string]$dir, [datetime]$before, [switch]$Measure) {
+    $sum = 0L
+    # A folder that is itself a link (a cache folder pointed somewhere else) is not cleaned at all
+    $self = Get-Item -LiteralPath $dir -Force -ErrorAction SilentlyContinue
+    if (-not $self -or ($self.Attributes -band [IO.FileAttributes]::ReparsePoint)) { return 0L }
+    # Swarlex's own folder (run from inside a zip, Windows unpacks it to %TEMP%) is never touched
+    $selfDir = if ($env:SWX_SELF) { [IO.Path]::GetDirectoryName($env:SWX_SELF) } else { '' }
+    if ($selfDir -and $dir.TrimEnd('\') -ieq $selfDir.TrimEnd('\')) { return 0L }
+    $items = @(Get-ChildItem -LiteralPath $dir -Force -ErrorAction SilentlyContinue)
+    foreach ($it in $items) {
+        # Links and other reparse points (junctions, symlinks, an app's socket file) are left alone entirely
+        if ($it.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        # Old means both created and last changed before the cutoff: files unpacked from a zip or an
+        # installer keep their original, old change date although they arrived a minute ago
+        $old = $it.CreationTime -lt $before -and $it.LastWriteTime -lt $before
+        if ($it.PSIsContainer) {
+            $sum += Clear-Tree $it.FullName $before -Measure:$Measure
+            if (-not $Measure -and $old) {
+                try { if (@(Get-ChildItem -LiteralPath $it.FullName -Force -ErrorAction Stop).Count -eq 0) { [IO.Directory]::Delete($it.FullName, $false) } } catch { }
+            }
+        } elseif ($old -and $it.FullName -ine $env:SWX_SELF) {
+            if ($Measure) { $sum += $it.Length }
+            else {
+                try {
+                    # The size is taken first: changing the attributes makes the file info read the disk again
+                    $len = $it.Length
+                    # A read-only file is counted, so it is deleted too (the flag goes back if the delete fails)
+                    $ro = [bool]($it.Attributes -band [IO.FileAttributes]::ReadOnly)
+                    if ($ro) { $it.Attributes = $it.Attributes -band (-bnot [IO.FileAttributes]::ReadOnly) }
+                    try { [IO.File]::Delete($it.FullName); $sum += $len }
+                    catch { if ($ro) { try { $it.Attributes = $it.Attributes -bor [IO.FileAttributes]::ReadOnly } catch { } } }
+                } catch { }
+            }
+        }
+    }
+    return $sum
+}
+
+# Cache folders of Chromium browsers (every profile) and Firefox
+function Get-BrowserCaches {
+    $roots = @('Google\Chrome\User Data', 'Microsoft\Edge\User Data', 'BraveSoftware\Brave-Browser\User Data', 'Vivaldi\User Data', 'Opera Software\Opera Stable', 'Opera Software\Opera GX Stable')
+    $dirs = @()
+    foreach ($r in $roots) {
+        $base = Join-Path $env:LOCALAPPDATA $r
+        if (-not (Test-Path -LiteralPath $base)) { continue }
+        foreach ($p in @(@(Get-Item -LiteralPath $base) + @(Get-ChildItem -LiteralPath $base -Directory -ErrorAction SilentlyContinue))) {
+            foreach ($c in 'Cache', 'Code Cache', 'GPUCache') {
+                $d = Join-Path $p.FullName $c
+                if (Test-Path -LiteralPath $d -PathType Container) { $dirs += $d }
+            }
+        }
+    }
+    $ff = Join-Path $env:LOCALAPPDATA 'Mozilla\Firefox\Profiles'
+    foreach ($p in @(Get-ChildItem -LiteralPath $ff -Directory -ErrorAction SilentlyContinue)) {
+        $d = Join-Path $p.FullName 'cache2'
+        if (Test-Path -LiteralPath $d -PathType Container) { $dirs += $d }
+    }
+    return ,$dirs
+}
+
+function Get-RecycleBinSize {
+    try { return [long](@((New-Object -ComObject Shell.Application).Namespace(10).Items()) | Measure-Object -Property Size -Sum).Sum } catch { return 0L }
+}
+
+function Invoke-Cleanup {
+    # Never as administrator. Every folder cleaned here can be written by the user's own non-elevated programs,
+    # which could swap a folder for a link while the walk runs and so make an elevated Swarlex delete files
+    # anywhere. As the user it can only delete what the user could delete anyway.
+    # (asked of Windows too, not only of the batch side's check)
+    $elevated = (New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+    if ($env:IS_ADMIN -eq '1' -or $elevated) {
+        Write-Card 'C L E A N U P' 'Free Disk Space' 'Cyan'
+        Write-Fit '  [!] Cleanup does not run as administrator - it only cleans your own folders, which needs no admin rights, and running it elevated could be abused to delete files elsewhere.' 'Yellow'
+        Write-Fit '  Open Swarlex normally (Settings > [3] Start As Admin: Off) and try again.' 'DarkGray'
+        Write-Host ''
+        Write-Host ($ind + '  Press Enter to continue...') -ForegroundColor DarkGray
+        [Console]::ReadLine() | Out-Null
+        return
+    }
+    $now = Get-Date
+    $day = $now.AddDays(-1)
+    # The temp folder only when it is the user's own (inside the profile). A TEMP pointed at a shared folder
+    # such as C:\Temp lets other users plant links while the walk runs, so it is not cleaned.
+    # (TEMP is often written with 8.3 short names - C:\Users\JOHNSM~1\... - so it is expanded first)
+    $tempDir = (Get-Item -LiteralPath $env:TEMP -Force -ErrorAction SilentlyContinue).FullName
+    try {
+        Add-Type -Namespace Swx -Name Path -MemberDefinition '[DllImport("kernel32.dll", CharSet = CharSet.Unicode)] public static extern uint GetLongPathName(string s, System.Text.StringBuilder l, uint n);' -ErrorAction Stop
+        $sb = New-Object Text.StringBuilder 1024
+        if ($tempDir -and [Swx.Path]::GetLongPathName($tempDir, $sb, 1024) -gt 0) { $tempDir = $sb.ToString() }
+    } catch { }
+    $ownTemp = $tempDir -and $env:USERPROFILE -and $tempDir.StartsWith($env:USERPROFILE.TrimEnd('\') + '\', 'OrdinalIgnoreCase')
+    # Name, folders, only files older than (temp: a day; caches: everything), note
+    $targets = @(
+        @{ Name = 'Temporary files'; Dirs = $(if ($ownTemp) { @($tempDir) } else { @() }); Before = $day; Note = $(if ($ownTemp) { 'older than a day' } else { 'skipped - TEMP is a shared folder' }) }
+        @{ Name = 'Browser caches'; Dirs = (Get-BrowserCaches); Before = $now; Note = 'logins and history are kept' }
+        @{ Name = 'Crash dumps and error reports'; Dirs = @((Join-Path $env:LOCALAPPDATA 'CrashDumps'), (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\WER\ReportArchive'), (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\WER\ReportQueue')); Before = $now; Note = '' }
+        @{ Name = 'Recycle Bin'; Dirs = @(); Before = $now; Note = 'emptied for good' }
+    )
+    while ($true) {
+        $ind = ' ' * (Get-Indent)
+        Write-Card 'C L E A N U P' 'Free Disk Space' 'Cyan'
+        Write-Host ($ind + '  [*] Measuring...') -ForegroundColor DarkGray
+        foreach ($t in $targets) {
+            if ($t.Name -eq 'Recycle Bin') { $t.Size = Get-RecycleBinSize; continue }
+            $s = 0L
+            foreach ($d in $t.Dirs) { if (Test-Path -LiteralPath $d) { $s += Clear-Tree $d $t.Before -Measure } }
+            $t.Size = $s
+        }
+        Write-Card 'C L E A N U P' 'Free Disk Space' 'Cyan'
+        $total = 0L
+        for ($i = 0; $i -lt $targets.Count; $i++) {
+            $t = $targets[$i]
+            $total += $t.Size
+            Write-Host ($ind + '  ') -NoNewline
+            Write-Host ('[' + ($i + 1) + ']').PadRight(5) -ForegroundColor Cyan -NoNewline
+            Write-Host $t.Name.PadRight(31) -ForegroundColor White -NoNewline
+            Write-Host (Format-Size $t.Size).PadLeft(9) -ForegroundColor $(if ($t.Size -gt 100MB) { 'Yellow' } else { 'DarkGray' }) -NoNewline
+            Write-Host $(if ($t.Note) { '  ' + $t.Note } else { '' }) -ForegroundColor DarkGray
+        }
+        Write-Host ''
+        $open = @('chrome', 'msedge', 'brave', 'firefox', 'opera', 'vivaldi' | Where-Object { Get-Process -Name $_ -ErrorAction SilentlyContinue })
+        if ($open.Count) { Write-Fit ('  [!] Open browsers keep part of their cache locked: ' + ($open -join ', ') + '. Close them for a full clean.') 'Yellow'; Write-Host '' }
+        Write-Fit ('  Total: ' + (Format-Size $total) + '. Discord, Spotify and Steam caches are cleaned from their own menus.') 'DarkGray'
+        Write-Host ''
+        Write-Host ($ind + '  [A]  All                  Clean everything above') -ForegroundColor White
+        Write-Host ($ind + '  [0]  Back') -ForegroundColor White
+        Write-Host ''
+        $in = Read-Choice 'Clean which (e.g. 1 or 1,2 or A): '
+        if ($null -eq $in -or -not $in -or $in -eq '0' -or $in -ieq 'b') { return }
+        $sel = if ($in -ieq 'a' -or $in -ieq 'all') { 0..($targets.Count - 1) } else { ConvertTo-Selection $in $targets.Count }
+        if (@($sel).Count -eq 0) { continue }
+        $size = 0L; foreach ($k in $sel) { $size += $targets[$k].Size }
+        Write-Host ''
+        $ok = Read-Choice ('Delete ' + (Format-Size $size) + ' for good? [Y/N]: ')
+        if ($ok -notmatch '^(y|yes)$') { continue }
+        Write-Host ''
+        $freed = 0L
+        foreach ($k in $sel) {
+            $t = $targets[$k]
+            $got = 0L
+            if ($t.Name -eq 'Recycle Bin') {
+                $beforeSize = Get-RecycleBinSize
+                # Clear-RecycleBin reports an error on an empty bin, so an empty one is left alone. Empty means
+                # no items - a bin holding only folders can report a size of 0
+                $binItems = 0
+                try { $binItems = @((New-Object -ComObject Shell.Application).Namespace(10).Items()).Count } catch { }
+                if ($binItems -gt 0) {
+                    try { Clear-RecycleBin -Force -ErrorAction Stop }
+                    catch {
+                        Write-Fit ('  [x] The Recycle Bin could not be emptied: ' + $_.Exception.Message) 'Red'
+                        Write-Log 'ERROR' ('Cleanup: could not empty the Recycle Bin: ' + $_.Exception.Message)
+                    }
+                }
+                $got = [Math]::Max(0L, $beforeSize - (Get-RecycleBinSize))
+            } else {
+                foreach ($d in $t.Dirs) { if (Test-Path -LiteralPath $d) { $got += Clear-Tree $d $t.Before } }
+            }
+            $freed += $got
+            Write-Host ($ind + '  [+] ' + $t.Name + ': ' + (Format-Size $got) + ' freed') -ForegroundColor Green
+        }
+        Write-History 'Cleanup' ((Format-Size $freed) + ' freed')
+        Write-Host ''
+        Write-Fit ('  [+] ' + (Format-Size $freed) + ' freed in total. Files that were in use were left alone.') 'Green'
+        Write-Host ''
+        Write-Host ($ind + '  Press Enter to continue...') -ForegroundColor DarkGray
+        [Console]::ReadLine() | Out-Null
+    }
+}
+
+# ---------------- Startup apps ----------------
+# Where Windows keeps sign-in programs, and where it stores their on/off state (Task Manager's switch)
+function Get-StartupEntries {
+    $approvedRoot = 'Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved'
+    $list = @()
+    $runKeys = @(
+        @{ Hive = 'HKCU'; Path = 'Software\Microsoft\Windows\CurrentVersion\Run'; Approved = 'Run'; Scope = 'You' }
+        @{ Hive = 'HKLM'; Path = 'SOFTWARE\Microsoft\Windows\CurrentVersion\Run'; Approved = 'Run'; Scope = 'All users' }
+        @{ Hive = 'HKLM'; Path = 'SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Run'; Approved = 'Run32'; Scope = 'All users' }
+    )
+    foreach ($k in $runKeys) {
+        $key = Get-Item -LiteralPath ($k.Hive + ':\' + $k.Path) -ErrorAction SilentlyContinue
+        if (-not $key) { continue }
+        foreach ($n in $key.GetValueNames()) {
+            if (-not $n) { continue }
+            $list += [pscustomobject]@{ Name = $n; Command = [string]$key.GetValue($n); Scope = $k.Scope; Hive = $k.Hive; ApprovedKey = ($k.Hive + ':\' + $approvedRoot + '\' + $k.Approved); ValueName = $n }
+        }
+    }
+    $folders = @(
+        @{ Dir = [Environment]::GetFolderPath('Startup'); Hive = 'HKCU'; Scope = 'You' }
+        @{ Dir = [Environment]::GetFolderPath('CommonStartup'); Hive = 'HKLM'; Scope = 'All users' }
+    )
+    foreach ($f in $folders) {
+        # A Startup folder removed by a clean-up tool comes back as an empty path
+        if (-not $f.Dir) { continue }
+        # -Force: Windows also runs hidden shortcuts at sign-in
+        foreach ($file in @(Get-ChildItem -LiteralPath $f.Dir -File -Force -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne 'desktop.ini' })) {
+            $list += [pscustomobject]@{ Name = $file.BaseName; Command = $file.FullName; Scope = $f.Scope; Hive = $f.Hive; ApprovedKey = ($f.Hive + ':\' + $approvedRoot + '\StartupFolder'); ValueName = $file.Name }
+        }
+    }
+    foreach ($e in $list) {
+        # No entry, or an even first byte (2, 6): on. An odd first byte (3, 7): switched off.
+        # GetValue reads the name literally (Get-ItemProperty -Name treats [ ] * ? in a name as wildcards)
+        $v = $null
+        $ak = Get-Item -LiteralPath $e.ApprovedKey -ErrorAction SilentlyContinue
+        if ($ak) { $v = $ak.GetValue($e.ValueName) }
+        $e | Add-Member -NotePropertyName Enabled -NotePropertyValue (-not ($v -is [byte[]] -and $v.Length -gt 0 -and ($v[0] -band 1)))
+    }
+    return ,@($list | Sort-Object Name)
+}
+
+function Set-StartupEntry($e, [bool]$on) {
+    # 12 bytes like Task Manager writes them: 02 = on; 03 = off, followed by the time it was switched off
+    $bytes = New-Object byte[] 12
+    if ($on) { $bytes[0] = 2 } else { $bytes[0] = 3; [Array]::Copy([BitConverter]::GetBytes((Get-Date).ToFileTime()), 0, $bytes, 4, 8) }
+    if (-not (Test-Path -LiteralPath $e.ApprovedKey)) { New-Item -Path $e.ApprovedKey -Force | Out-Null }
+    Set-ItemProperty -LiteralPath $e.ApprovedKey -Name $e.ValueName -Value $bytes -Type Binary
+}
+
+function Invoke-Startup {
+    $note = $null; $noteColor = 'Green'
+    while ($true) {
+        $ind = ' ' * (Get-Indent)
+        $entries = Get-StartupEntries
+        Write-Card 'S T A R T U P   A P P S' 'Programs That Start When You Sign In' 'Cyan'
+        if ($entries.Count -eq 0) { Write-Host ($ind + '  [-] No programs start at sign-in.') -ForegroundColor DarkGray }
+        for ($i = 0; $i -lt $entries.Count; $i++) {
+            $e = $entries[$i]
+            $nm = if ($e.Name.Length -gt 30) { $e.Name.Substring(0, 29) + '~' } else { $e.Name }
+            Write-Host ($ind + '  ') -NoNewline
+            Write-Host ('[' + ($i + 1) + ']').PadRight(5) -ForegroundColor Cyan -NoNewline
+            Write-Host $nm.PadRight(32) -ForegroundColor $(if ($e.Enabled) { 'White' } else { 'DarkGray' }) -NoNewline
+            Write-Host $(if ($e.Enabled) { 'On ' } else { 'Off' }) -ForegroundColor $(if ($e.Enabled) { 'Green' } else { 'DarkGray' }) -NoNewline
+            Write-Host ('   ' + $e.Scope) -ForegroundColor DarkGray
+        }
+        Write-Host ''
+        if ($note) { Write-Fit ('  ' + $note) $noteColor; Write-Host ''; $note = $null }
+        Write-Fit '  A number switches that program on or off (nothing is deleted). Changes apply at the next sign-in.' 'DarkGray'
+        Write-Host ''
+        Write-Host ($ind + '  [0]  Back') -ForegroundColor White
+        Write-Host ''
+        $in = Read-Choice 'Switch which (e.g. 1 or 1,3): '
+        if ($null -eq $in -or -not $in -or $in -eq '0' -or $in -ieq 'b') { return }
+        $sel = ConvertTo-Selection $in $entries.Count
+        if (@($sel).Count -eq 0) { $note = '[!] Enter a number from the list.'; $noteColor = 'Yellow'; continue }
+        $msgs = @()
+        foreach ($k in $sel) {
+            $e = $entries[$k]
+            # Programs for all users are switched in HKLM, which needs administrator rights
+            if ($e.Hive -eq 'HKLM' -and $env:IS_ADMIN -ne '1') { $msgs += ($e.Name + ' is set for all users - Settings > [4] Run As Admin Now to change it'); continue }
+            try {
+                Set-StartupEntry $e (-not $e.Enabled)
+                $msgs += ($e.Name + ' ' + $(if ($e.Enabled) { 'switched off' } else { 'switched on' }))
+                Write-History 'Startup Apps' ($e.Name + ' ' + $(if ($e.Enabled) { 'off' } else { 'on' }))
+            } catch { $msgs += ($e.Name + ': ' + $_.Exception.Message) }
+        }
+        $note = '[*] ' + ($msgs -join '; ')
+        $noteColor = 'Cyan'
+    }
+}
+
+switch ($env:SWX_TOOL) {
+    'cleanup' { Invoke-Cleanup }
+    'startup' { Invoke-Startup }
+}
+exit 0
+::SWX_PS_END
+
 ::SWX_PS_BEGIN WINGET_UPDATER
 $ind = ' ' * (Get-Indent)
 $line = ([string][char]0x2500) * 64
@@ -5212,8 +5575,10 @@ function Invoke-ElevatedRetry($apps) {
 # installed) - and returns its output lines. It can take a while - winget refreshes its catalogue first -
 # so a spinner with the elapsed seconds shows that it is working. The output goes to files, read as UTF-8,
 # rather than a pipe, so the spinner can run meanwhile.
-function Get-WingetListLines([switch]$Installed) {
-    $wgArgs = if ($Installed) { 'list --source winget' } else { 'upgrade' }
+function Get-WingetListLines([switch]$Installed, [string]$Search) {
+    # A search query reaches winget only after Select-FromSearch checked it (letters, digits, spaces, . + -)
+    $wgArgs = if ($Search) { 'search --source winget --count 25 -q "' + $Search + '"' } elseif ($Installed) { 'list --source winget' } else { 'upgrade' }
+    $strict = $Installed -or [bool]$Search
     $exe = @(Get-Command winget.exe -CommandType Application -ErrorAction SilentlyContinue)[0]
     if (-not $exe) { Write-Log 'ERROR' 'winget.exe was not found'; return $null }
     $id = [guid]::NewGuid().ToString('N')
@@ -5230,14 +5595,14 @@ function Get-WingetListLines([switch]$Installed) {
         $i = 0
         while (-not $p.WaitForExit(150)) {
             if ($live) {
-                Write-Host ("`r" + $ind + '  ' + $frames[$i % $frames.Count] + ' ' + $(if ($Installed) { 'Checking installed apps... ' } else { 'Scanning for updates... ' }) + [int]$sw.Elapsed.TotalSeconds + 's   ') -ForegroundColor DarkGray -NoNewline
+                Write-Host ("`r" + $ind + '  ' + $frames[$i % $frames.Count] + ' ' + $(if ($Search) { 'Searching winget... ' } elseif ($Installed) { 'Checking installed apps... ' } else { 'Scanning for updates... ' }) + [int]$sw.Elapsed.TotalSeconds + 's   ') -ForegroundColor DarkGray -NoNewline
                 $i++
             }
         }
         if ($live -and $i -gt 0) { Write-Host ("`r" + (' ' * ($ind.Length + 40)) + "`r") -NoNewline }
         # "winget list" ends with 0 when it worked, or 0x8A150014 when none of the installed apps come from
         # winget (a valid, empty answer); anything else means what is installed is unknown
-        if ($Installed -and $p.ExitCode -ne 0 -and $p.ExitCode -ne 0x8A150014) { Write-Log 'ERROR' ('winget list failed with exit code ' + ('0x{0:X8}' -f ([int64]$p.ExitCode -band 0xFFFFFFFFL))); return $null }
+        if ($strict -and $p.ExitCode -ne 0 -and $p.ExitCode -ne 0x8A150014) { Write-Log 'ERROR' (('winget ' + $wgArgs.Split(' ')[0] + ' failed with exit code ') + ('0x{0:X8}' -f ([int64]$p.ExitCode -band 0xFFFFFFFFL))); return $null }
         $text = ''
         if (Test-Path -LiteralPath $out) { $text = [IO.File]::ReadAllText($out, [Text.Encoding]::UTF8) }
         return ,@($text -split "`r?`n")
@@ -5354,6 +5719,86 @@ function Write-CardHeader([string]$sub) {
     Write-Host ''
 }
 
+# "1", "1,3", "2-5" -> 0-based indices into a list of $count. At most 3 digits and ranges clamped to the
+# list, so a huge number neither crashes nor hangs the screen.
+function ConvertTo-Selection([string]$text, [int]$count) {
+    $sel = @()
+    foreach ($tok in ($text -split '[,\s]+')) {
+        if ($tok -match '^(\d{1,3})-(\d{1,3})$') { for ($k = [Math]::Max(1, [int]$Matches[1]); $k -le [Math]::Min([int]$Matches[2], $count); $k++) { $sel += ($k - 1) } }
+        elseif ($tok -match '^\d{1,3}$' -and [int]$tok -ge 1 -and [int]$tok -le $count) { $sel += ([int]$tok - 1) }
+    }
+    return ,@($sel | Select-Object -Unique)
+}
+
+# Searches the winget source; returns apps ready to install, an empty list for no match, $null when
+# winget could not run. Only whole ids are kept (an id winget shortened with an ellipsis cannot be installed).
+function Search-Winget([string]$query) {
+    $lines = Get-WingetListLines -Search $query
+    if ($null -eq $lines) { return $null }
+    $dash = -1
+    for ($i = 0; $i -lt $lines.Count; $i++) { if ($lines[$i] -match '^-{10,}') { $dash = $i; break } }
+    if ($dash -lt 1) { return ,@() }
+    # Columns from where the header's words start, whatever language winget prints them in
+    $header = ($lines[$dash - 1] -split "`r")[-1]
+    $starts = @([regex]::Matches($header, '(?<=^|\s)\S') | ForEach-Object { $_.Index })
+    if ($starts.Count -lt 3) { return ,@() }
+    $found = @()
+    for ($i = $dash + 1; $i -lt $lines.Count; $i++) {
+        $l = $lines[$i]
+        if ($l.Length -le $starts[2]) { continue }
+        # winget lines columns up by screen width; with wide (CJK) characters a column start can shift. A
+        # row whose columns are not separated by spaces at the header's positions is skipped - otherwise an
+        # id could be cut short into a different package's id.
+        if ($l[$starts[1] - 1] -ne ' ' -or $l[$starts[2] - 1] -ne ' ') { continue }
+        $name = $l.Substring(0, $starts[1]).Trim()
+        $id = $l.Substring($starts[1], $starts[2] - $starts[1]).Trim()
+        $ver = (($l.Substring($starts[2]) -split '\s+') | Where-Object { $_ })[0]
+        if ($name -and $id -match '^[\w][\w.+-]*$') {
+            $found += [pscustomobject]@{ Name = $name; Id = $id; Version = $ver; Source = 'winget'; Verb = 'install'; Available = '' }
+        }
+    }
+    return ,$found
+}
+
+# [S] in Install Apps: asks for a name, shows what winget finds, returns the apps picked (none = back)
+function Select-FromSearch {
+    Write-Host ''
+    Write-Host ($ind + '  ' + $chev + ' ') -ForegroundColor Green -NoNewline
+    Write-Host 'Search winget for (e.g. telegram): ' -ForegroundColor White -NoNewline
+    $q = "$([Console]::ReadLine())".Trim()
+    if (-not $q) { return @{ Apps = @(); Note = $null } }
+    # Letters, digits, spaces and . + - only: the query goes onto winget's command line in quotes
+    if ($q -notmatch '^[\w .+-]{2,40}$' -or $q.StartsWith('-')) {
+        return @{ Apps = @(); Note = '[!] Search with 2-40 letters, digits, spaces, dots, + or -.' }
+    }
+    Write-CardHeader ('Search: ' + $q)
+    $results = Search-Winget $q
+
+    if ($null -eq $results) { return @{ Apps = @(); Note = '[x] winget could not search (see swarlex.log).' } }
+    if ($results.Count -eq 0) { return @{ Apps = @(); Note = '[-] winget found nothing for "' + $q + '".' } }
+    Write-CardHeader ('Search: ' + $q)
+    Write-Host ($ind + $line) -ForegroundColor DarkGray
+    Write-Host ''
+    for ($i = 0; $i -lt $results.Count; $i++) {
+        $r = $results[$i]
+        $nm = if ($r.Name.Length -gt 22) { $r.Name.Substring(0, 21) + '~' } else { $r.Name }
+        $idt = if ($r.Id.Length -gt 33) { $r.Id.Substring(0, 32) + '~' } else { $r.Id }
+        Write-Host ($ind + '  ') -NoNewline
+        Write-Host ('[' + ($i + 1) + ']').PadRight(5) -ForegroundColor Cyan -NoNewline
+        Write-Host $nm.PadRight(23) -ForegroundColor $(if ($installed -contains $r.Id) { 'Green' } else { 'White' }) -NoNewline
+        Write-Host $idt -ForegroundColor DarkGray
+    }
+    Write-Host ''
+    Write-Fit '  Green = already installed. Apps here come from the winget community source - pick the publisher you expect.' 'DarkGray'
+    Write-Host ''
+    Write-Host ($ind + $line) -ForegroundColor DarkGray
+    Write-Host ''
+    Write-Host ($ind + '  ' + $chev + ' ') -ForegroundColor Green -NoNewline
+    Write-Host 'Install which (e.g. 1 or 1,3), Enter = back: ' -ForegroundColor White -NoNewline
+    $pick = "$([Console]::ReadLine())".Trim()
+    return @{ Apps = @(ConvertTo-Selection $pick $results.Count | ForEach-Object { $results[$_] }); Note = $null }
+}
+
 if ($env:SWX_WG_MODE -eq 'install') {
     $installed = $null
     $listFailed = $false
@@ -5388,6 +5833,7 @@ if ($env:SWX_WG_MODE -eq 'install') {
         if ($statusMsg) { Write-Fit ('  ' + $statusMsg) $statusColor; Write-Host ''; $statusMsg = $null }
         Write-Host ($ind + '  Installing accepts the app''s own licence (WinRAR is a trial).') -ForegroundColor DarkGray
         Write-Host ''
+        Write-Host ($ind + '  [S]  Search               Find any other app in winget') -ForegroundColor White
         Write-Host ($ind + '  [R]  Refresh              Check what is installed again') -ForegroundColor White
         Write-Host ''
         Write-Host ($ind + '  [0]  Back                 Return to Main Menu') -ForegroundColor White
@@ -5402,23 +5848,26 @@ if ($env:SWX_WG_MODE -eq 'install') {
         if (-not $in -or $in -eq '0' -or $in -ieq 'b' -or $in -ieq 'back' -or $in -ieq 'q' -or $in -ieq 'exit') { break }
         if ($in -ieq 'r' -or $in -ieq 'refresh') { $installed = $null; Write-CardHeader 'Windows Package Manager (Winget)'; continue }
 
-        $sel = @()
-        foreach ($tok in ($in -split '[,\s]+')) {
-            # At most 3 digits and ranges clamped to the list: a huge number must not crash or hang the screen
-            if ($tok -match '^(\d{1,3})-(\d{1,3})$') { for ($k = [Math]::Max(1, [int]$Matches[1]); $k -le [Math]::Min([int]$Matches[2], $catalogue.Count); $k++) { $sel += ($k - 1) } }
-            elseif ($tok -match '^\d{1,3}$' -and [int]$tok -ge 1 -and [int]$tok -le $catalogue.Count) { $sel += ([int]$tok - 1) }
+        $apps = @()
+        if ($in -ieq 's' -or $in -ieq 'search') {
+            $found = Select-FromSearch
+            $apps = @($found.Apps)
+            if ($found.Note) { $statusMsg = $found.Note; $statusColor = 'Yellow' }
+            if ($apps.Count -eq 0) { continue }
+        } else {
+            foreach ($idx in (ConvertTo-Selection $in $catalogue.Count)) {
+                $c = $catalogue[$idx]
+                $apps += [pscustomobject]@{ Name = $c[0]; Id = $c[1]; Source = 'winget'; Verb = 'install'; Available = '' }
+            }
+            if ($apps.Count -eq 0) { $statusMsg = '[!] Invalid selection. Enter a number, a list (1,3), a range (2-5) or S to search.'; $statusColor = 'Yellow'; continue }
         }
-        $sel = @($sel | Select-Object -Unique)
-        if ($sel.Count -eq 0) { $statusMsg = '[!] Invalid selection. Enter a number, a list (1,3) or a range (2-5).'; $statusColor = 'Yellow'; continue }
 
         Write-CardHeader 'Installing Applications'
         Write-Host ($ind + $line) -ForegroundColor DarkGray
         Write-Host ''
         $script:SourceWarned = $false
         $done = @(); $failed = @(); $already = @(); $needAdmin = @()
-        foreach ($idx in $sel) {
-            $c = $catalogue[$idx]
-            $app = [pscustomobject]@{ Name = $c[0]; Id = $c[1]; Source = 'winget'; Verb = 'install'; Available = '' }
+        foreach ($app in $apps) {
             if ($installed -contains $app.Id) {
                 Write-Fit ('  [-] ' + $app.Name + ' is already installed - [4] App Updater keeps it up to date.') 'DarkGray'
                 $already += $app.Name
