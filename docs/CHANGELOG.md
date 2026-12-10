@@ -2,7 +2,7 @@
 
 All notable changes. Downloads: [Releases](https://github.com/swarlex/SwarlexManager/releases).
 
-## Unreleased
+## 1.5.1
 ### Fixed
 - *Install Apps* showed Chrome and Firefox as not installed when they came from their own websites:
   winget leaves out apps it cannot match to its packages. Windows' own list of installed programs counts
