@@ -2,6 +2,16 @@
 
 All notable changes. Downloads: [Releases](https://github.com/swarlex/SwarlexManager/releases).
 
+## Unreleased
+### Fixed
+- *Install Apps* showed Chrome and Firefox as not installed when they came from their own websites:
+  winget leaves out apps it cannot match to its packages. Windows' own list of installed programs counts
+  as well now.
+
+### Changed
+- *Install Apps* lists the apps in two columns, so the whole menu fits a normal window without scrolling
+  up to see its top. Search shows the first 12 matches - type more of the name to narrow it down.
+
 ## 1.5.0
 Search in Install Apps, and PC Tools for disk space and sign-in programs.
 

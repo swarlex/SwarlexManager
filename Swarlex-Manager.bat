@@ -5577,7 +5577,7 @@ function Invoke-ElevatedRetry($apps) {
 # rather than a pipe, so the spinner can run meanwhile.
 function Get-WingetListLines([switch]$Installed, [string]$Search) {
     # A search query reaches winget only after Select-FromSearch checked it (letters, digits, spaces, . + -)
-    $wgArgs = if ($Search) { 'search --source winget --count 25 -q "' + $Search + '"' } elseif ($Installed) { 'list --source winget' } else { 'upgrade' }
+    $wgArgs = if ($Search) { 'search --source winget --count 12 -q "' + $Search + '"' } elseif ($Installed) { 'list --source winget' } else { 'upgrade' }
     $strict = $Installed -or [bool]$Search
     $exe = @(Get-Command winget.exe -CommandType Application -ErrorAction SilentlyContinue)[0]
     if (-not $exe) { Write-Log 'ERROR' 'winget.exe was not found'; return $null }
@@ -5670,38 +5670,71 @@ $statusMsg = $null
 $statusColor = 'DarkGray'
 
 # ---------------- Install Apps (main menu [5], SWX_WG_MODE=install) ----------------
-# The catalogue: name, winget id, one line about it. To add an app, add a line - the id must be the exact
-# id in the winget source ("winget search <name>" shows it).
+# The catalogue: name, winget id, the name Windows lists it under in Installed apps (a regex). To add an
+# app, add a line - the id must be the exact id in the winget source ("winget search <name>" shows it).
 $catalogue = @(
-    @('7-Zip',         '7zip.7zip',                  'Archiver - zip, 7z, rar and more'),
-    @('WinRAR',        'RARLab.WinRAR',              'Archiver - rar and zip'),
-    @('VLC',           'VideoLAN.VLC',               'Plays almost any video or audio'),
-    @('Google Chrome', 'Google.Chrome',              'Web browser'),
-    @('Firefox',       'Mozilla.Firefox',            'Web browser'),
-    @('Brave',         'Brave.Brave',                'Web browser with ad blocking'),
-    @('Discord',       'Discord.Discord',            'Chat - [1] Discord patches it'),
-    @('Spotify',       'Spotify.Spotify',            'Music - [2] Spotify mods it'),
-    @('Steam',         'Valve.Steam',                'Games - [3] Steam mods it'),
-    @('Notepad++',     'Notepad++.Notepad++',        'Text and code editor'),
-    @('VS Code',       'Microsoft.VisualStudioCode', 'Code editor'),
-    @('Everything',    'voidtools.Everything',       'Finds any file instantly'),
-    @('ShareX',        'ShareX.ShareX',              'Screenshots and screen recording'),
-    @('OBS Studio',    'OBSProject.OBSStudio',       'Recording and streaming'),
-    @('qBittorrent',   'qBittorrent.qBittorrent',    'Torrent client'),
-    @('PowerToys',     'Microsoft.PowerToys',        'Extra Windows tools from Microsoft')
+    @('7-Zip',         '7zip.7zip',                  '^7-Zip [\d.]+'),
+    @('WinRAR',        'RARLab.WinRAR',              '^WinRAR\b'),
+    @('VLC',           'VideoLAN.VLC',               '^VLC media player'),
+    @('Google Chrome', 'Google.Chrome',              '^Google Chrome$'),
+    @('Firefox',       'Mozilla.Firefox',            '^Mozilla Firefox( [\d.]+)? \('),
+    @('Brave',         'Brave.Brave',                '^Brave$'),
+    @('Discord',       'Discord.Discord',            '^Discord$'),
+    @('Spotify',       'Spotify.Spotify',            '^Spotify$'),
+    @('Steam',         'Valve.Steam',                '^Steam$'),
+    @('Notepad++',     'Notepad++.Notepad++',        '^Notepad\+\+'),
+    @('VS Code',       'Microsoft.VisualStudioCode', '^Microsoft Visual Studio Code( \(User\))?$'),
+    @('Everything',    'voidtools.Everything',       '^Everything [\d.]+'),
+    @('ShareX',        'ShareX.ShareX',              '^ShareX\b'),
+    @('OBS Studio',    'OBSProject.OBSStudio',       '^OBS Studio\b'),
+    @('qBittorrent',   'qBittorrent.qBittorrent',    '^qBittorrent [\d.]+'),
+    @('PowerToys',     'Microsoft.PowerToys',        '^PowerToys\b')
 )
 
-# Ids of the catalogue apps that are installed, from one "winget list"; $null when winget could not run
+# The display names in Windows' list of installed programs (machine-wide, 32-bit and per user)
+function Get-UninstallNames {
+    $names = New-Object Collections.Generic.List[string]
+    foreach ($hiveName in @([Microsoft.Win32.RegistryHive]::LocalMachine, [Microsoft.Win32.RegistryHive]::CurrentUser)) {
+        # The 64-bit view, also from a 32-bit PowerShell - otherwise both paths would read WOW6432Node
+        $hive = [Microsoft.Win32.RegistryKey]::OpenBaseKey($hiveName, [Microsoft.Win32.RegistryView]::Registry64)
+        foreach ($path in @('SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')) {
+            try {
+                $key = $hive.OpenSubKey($path)
+                if (-not $key) { continue }
+                try {
+                    foreach ($sub in $key.GetSubKeyNames()) {
+                        try {
+                            $k = $key.OpenSubKey($sub)
+                            if ($k) { try { $dn = $k.GetValue('DisplayName'); if ($dn -is [string] -and $dn) { $names.Add($dn) } } finally { $k.Close() } }
+                        } catch { }
+                    }
+                } finally { $key.Close() }
+            } catch { }
+        }
+        $hive.Close()
+    }
+    return $names.ToArray()
+}
+
+# The catalogue apps that are installed: Ids (to mark them), WingetIds (those winget itself lists - only
+# these are skipped without asking winget) and Failed when winget could not list them
 function Get-InstalledIds {
     $lines = Get-WingetListLines -Installed
-    if ($null -eq $lines) { return $null }
-    $text = $lines -join "`n"
+    $text = if ($null -ne $lines) { $lines -join "`n" } else { '' }
+    # winget leaves out apps it cannot match to one of its packages (Chrome and Firefox installed from their
+    # own sites, often), so the names in Windows' list of installed programs mark them as well. Such a name
+    # can be left over from an uninstall, so it only marks the app; installing it still goes to winget,
+    # which stops with "already installed" when it really is there (--no-upgrade).
+    $names = @(Get-UninstallNames)
     # Whole ids only. An id winget shortened in its table ("...VisualStudioCo" + ellipsis) is not guessed at -
-    # it could just as well be a related package (VS Code Insiders); such an app is simply not marked, and
-    # installing it then stops harmlessly with "already installed" (--no-upgrade)
-    $found = @()
-    foreach ($c in $catalogue) { if ($text -match ('(?im)(^|\s)' + [regex]::Escape($c[1]) + '(\s|$)')) { $found += $c[1] } }
-    return ,$found
+    # it could just as well be a related package (VS Code Insiders)
+    $found = @(); $byWinget = @()
+    foreach ($c in $catalogue) {
+        $w = $text -match ('(?im)(^|\s)' + [regex]::Escape($c[1]) + '(\s|$)')
+        if ($w) { $byWinget += $c[1] }
+        if ($w -or @($names -match $c[2]).Count) { $found += $c[1] }
+    }
+    return @{ Ids = $found; WingetIds = $byWinget; Failed = ($null -eq $lines) }
 }
 
 function Write-CardHeader([string]$sub) {
@@ -5789,6 +5822,7 @@ function Select-FromSearch {
         Write-Host $idt -ForegroundColor DarkGray
     }
     Write-Host ''
+    if ($results.Count -ge 12) { Write-Fit '  Only the first 12 matches are shown - type more of the name to find others.' 'DarkGray' }
     Write-Fit '  Green = already installed. Apps here come from the winget community source - pick the publisher you expect.' 'DarkGray'
     Write-Host ''
     Write-Host ($ind + $line) -ForegroundColor DarkGray
@@ -5807,36 +5841,36 @@ if ($env:SWX_WG_MODE -eq 'install') {
         $pad = $ind + '  '
         # What is installed is checked once, then kept up to date from the installs made here ([R] checks again)
         if ($null -eq $installed) {
-            $installed = Get-InstalledIds
-            $listFailed = ($null -eq $installed)
-            if ($listFailed) { $installed = @() }
+            $scan = Get-InstalledIds
+            $installed = @($scan.Ids)
+            $byWinget = @($scan.WingetIds)
+            $listFailed = $scan.Failed
         }
         Write-CardHeader 'Windows Package Manager (Winget)'
-        $col1 = ('  ' + $dot + ' Apps      : ' + $catalogue.Count).PadRight(34)
-        $col2 = ($dot + ' Installed : ' + $(if ($listFailed) { 'Unknown' } else { [string]$installed.Count })).PadRight(30)
-        Write-Host ($ind + $col1 + $col2) -ForegroundColor White
-        Write-Host ''
+        Write-Host ($ind + '  ' + $dot + ' Installed : ' + $installed.Count + ' of ' + $catalogue.Count + '   (' + $check + ' = installed)') -ForegroundColor White
         Write-Host ($ind + $line) -ForegroundColor DarkGray
         Write-Host ''
-        for ($i = 0; $i -lt $catalogue.Count; $i++) {
-            $c = $catalogue[$i]
-            $has = $installed -contains $c[1]
+        # Two columns, so the whole menu fits a normal window without scrolling
+        $rows = [int][Math]::Ceiling($catalogue.Count / 2)
+        for ($r = 0; $r -lt $rows; $r++) {
             Write-Host ($ind + '  ') -NoNewline
-            Write-Host ('[' + ($i + 1) + ']').PadRight(5) -ForegroundColor Cyan -NoNewline
-            Write-Host $c[0].PadRight(15) -ForegroundColor $(if ($has) { 'Green' } else { 'White' }) -NoNewline
-            $desc = if ($has) { 'installed' } else { $c[2] }
-            if ($desc.Length -gt 40) { $desc = $desc.Substring(0, 39) + '~' }
-            Write-Host $desc -ForegroundColor DarkGray
+            foreach ($i in @($r, ($r + $rows))) {
+                if ($i -ge $catalogue.Count) { continue }
+                $c = $catalogue[$i]
+                $has = $installed -contains $c[1]
+                Write-Host ('[' + ($i + 1) + ']').PadRight(5) -ForegroundColor Cyan -NoNewline
+                Write-Host $c[0].PadRight(14) -ForegroundColor $(if ($has) { 'Green' } else { 'White' }) -NoNewline
+                Write-Host $(if ($has) { [string]$check } else { ' ' }).PadRight(12) -ForegroundColor Green -NoNewline
+            }
+            Write-Host ''
         }
         Write-Host ''
         if ($listFailed) { Write-Fit '  [!] winget could not list the installed apps (see swarlex.log) - installing still works.' 'Yellow'; Write-Host '' }
         if ($statusMsg) { Write-Fit ('  ' + $statusMsg) $statusColor; Write-Host ''; $statusMsg = $null }
         Write-Host ($ind + '  Installing accepts the app''s own licence (WinRAR is a trial).') -ForegroundColor DarkGray
         Write-Host ''
-        Write-Host ($ind + '  [S]  Search               Find any other app in winget') -ForegroundColor White
-        Write-Host ($ind + '  [R]  Refresh              Check what is installed again') -ForegroundColor White
-        Write-Host ''
-        Write-Host ($ind + '  [0]  Back                 Return to Main Menu') -ForegroundColor White
+        Write-Host ($ind + '  [S]  Search other apps        [R]  Refresh') -ForegroundColor White
+        Write-Host ($ind + '  [0]  Back') -ForegroundColor White
         Write-Host ''
         Write-Host ($ind + $line) -ForegroundColor DarkGray
         Write-Host ''
@@ -5868,7 +5902,7 @@ if ($env:SWX_WG_MODE -eq 'install') {
         $script:SourceWarned = $false
         $done = @(); $failed = @(); $already = @(); $needAdmin = @()
         foreach ($app in $apps) {
-            if ($installed -contains $app.Id) {
+            if ($byWinget -contains $app.Id) {
                 Write-Fit ('  [-] ' + $app.Name + ' is already installed - [4] App Updater keeps it up to date.') 'DarkGray'
                 $already += $app.Name
                 Write-Host ''
@@ -5880,14 +5914,14 @@ if ($env:SWX_WG_MODE -eq 'install') {
             # this install" (Skip): it was there all along
             if ($res.Code -eq '0x8A150061' -or $res.Code -eq '0x8A15010E' -or $res.Skip) {
                 Write-Fit ('  [-] ' + $app.Name + ' was already installed - winget left it as it is.') 'DarkGray'
-                $installed += $app.Id
+                if ($installed -notcontains $app.Id) { $installed += $app.Id }
                 $already += $app.Name
             } elseif ($res.Ok) {
                 $msg = '  [+] ' + $app.Name + ' installed'
                 if ($res.Note) { $msg += ' (' + $res.Note + ')' }
                 Write-Fit $msg 'Green'
                 Write-History 'Install App' ($app.Name + ' [' + $app.Id + ']')
-                $installed += $app.Id
+                if ($installed -notcontains $app.Id) { $installed += $app.Id }
                 $done += $app.Name
             } else {
                 Write-Fit ('  [x] ' + $app.Name + ' was not installed:') 'Red'
@@ -5923,7 +5957,7 @@ if ($env:SWX_WG_MODE -eq 'install') {
                             $failList = New-Object Collections.ArrayList (, @($failed))
                             $failList.Remove($app.Name)
                             $failed = @($failList)
-                            $installed += $app.Id
+                            if ($installed -notcontains $app.Id) { $installed += $app.Id }
                             $done += $app.Name
                         } else {
                             Write-Fit ('  [x] ' + $app.Name + ' failed again as administrator: ' + $r2.Note) 'Red'
